@@ -1,13 +1,13 @@
 using FeiSharpStudio;
 using FeiSharpTerminal3._1;
 using FeiSharpTerminal3._1.ExceptionThrow;
-using FeiSharpTerminal3._1.Tests;
+using Meziantou.Framework.Win32;
+using Newtonsoft.Json.Linq;
 using Spectre.Console;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net.NetworkInformation;
-using System.Net.Sockets;
-using System.Net.WebSockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -16,7 +16,19 @@ using Exception = FeiSharpTerminal3._1.ExceptionThrow.Exception;
 namespace FeiSharp8._5RuntimeSdk;
 public class Program
 {
+    private const int HashIterations = 100_000;
+    private const int SaltSize = 16;
+    private const int HashSize = 32;
+    private const int MaxAccountsPerMachine = 3;
+    private static readonly string MachineCodePath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "FeiSharp",
+        "machine.code");
     static string FEISHARP_IMPORT_PATH = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FeiSharpImportFiles");
+    static readonly string ID = "<......>";
+    static readonly string ID1 = "<......>";
+    static readonly string ID2 = "<......>";
+    static readonly string TOK = "<......>";
     public static string MapPath(string vpath, string _applicationPath)
     {
         string path = "";
@@ -88,10 +100,12 @@ public class Program
         ("base", "Show the FeiSharp technology stack"),
         ("build", "Build a .fsc file or .feiproj project"),
         ("cd", "Show or change the current directory"),
+        ("chat", "WeChat-style chat for signed-in users"),
         ("cd..", "Change to the parent directory"),
         ("clear", "Clear the terminal (alias for cls)"),
         ("cls", "Clear the terminal"),
         ("color", "Choose the terminal text color"),
+        ("community", "Browse and post in the FeiSharp community"),
         ("copyboard", "Control copyboard by command"),
         ("copyright", "Show copyright information"),
         ("create", "Create a new FeiSharp project"),
@@ -100,6 +114,7 @@ public class Program
         ("enable", "Enable a FeiSharp runtime option"),
         ("exit", "Exit FeiSharp"),
         ("explorer", "Open a folder in Windows Explorer"),
+        ("farpkg", "Package a project into a compressed .far archive"),
         ("feedback", "Send feedback to the FeiSharp team"),
         ("file", "Run a FeiSharp source file or project"),
         ("generate", "Generate a FeiSharp code snippet from a description"),
@@ -110,6 +125,7 @@ public class Program
         ("pwd", "Print the current directory"),
         ("resetColor", "Reset terminal colors"),
         ("run", "Enter interactive code input mode"),
+        ("signout", "Sign out"),
         ("version", "Show or manage SDK version")
     ];
     private const int CommandMenuHeight = 6;
@@ -299,7 +315,7 @@ public class Program
     {
         var choice = AnsiConsole.Prompt(
             new SelectionPrompt<string>()
-                .Title(code != ""  ? "[bold cyan]Do you want to copy the code to the clipboard?[/]" : "[bold cyan]Do you want to clear the copyboard?[/]")
+                .Title(code != "" ? "[bold cyan]Do you want to copy the code to the clipboard?[/]" : "[bold cyan]Do you want to clear the copyboard?[/]")
                 .AddChoices("Copy", "Don't copy"));
 
         if (choice == "Copy")
@@ -1310,6 +1326,7 @@ if (!File.Exists(Path.Combine(FEISHARP_IMPORT_PATH, "$prelude.fsc")))
     public static async Task Main(string[] args)
     {
         #region <head></head>
+        await CheckIfSignIn();
         if (args.Length >= 3 && string.Equals(args[0], "--debug-protocol", StringComparison.OrdinalIgnoreCase))
         {
             if (!int.TryParse(args[1], out int debugPort))
@@ -1360,6 +1377,7 @@ if (!File.Exists(Path.Combine(FEISHARP_IMPORT_PATH, "$prelude.fsc")))
         {
             AnsiConsole.MarkupLine("[cyan]Usage:[/]");
             AnsiConsole.MarkupLine("  [yellow]feisharp <file.fsc>[/]          Run a FeiSharp script file");
+            AnsiConsole.MarkupLine("  [yellow]feisharp web [port][/]		Start the browser IDE (default: 5057)");
             AnsiConsole.MarkupLine("  [yellow]feisharp build <file>[/]        Build executable from .fsc or .feiproj");
             AnsiConsole.MarkupLine("  [yellow]feisharp create <type> <name>[/] Create a new project");
             AnsiConsole.MarkupLine("  [yellow]feisharp --version[/]           Show version information");
@@ -1369,7 +1387,7 @@ if (!File.Exists(Path.Combine(FEISHARP_IMPORT_PATH, "$prelude.fsc")))
             return;
         }
         //if (args.Length == 0)
-            //FeiSharpTests.RunAllTests();
+        //FeiSharpTests.RunAllTests();
         TryConfigureConsole(() => Console.CursorSize = 25);
         FeiSharpProgramData.AssemblyName = Guid.NewGuid().ToString("N");
         TryConfigureConsole(() => Console.CursorVisible = true);
@@ -1378,27 +1396,27 @@ if (!File.Exists(Path.Combine(FEISHARP_IMPORT_PATH, "$prelude.fsc")))
 
         if (!DebugProtocol.IsEnabled)
         {
-        AnsiConsole.Write(
-            new FigletText("FEI# Target SDK 11.0")
-                .Color(Color.Cyan1));
+            AnsiConsole.Write(
+                new FigletText("FEI# Target SDK 11.0")
+                    .Color(Color.Cyan1));
 
-        var rule = new Rule($"[yellow]Version 11.0[/]")
-        {
-            Style = Style.Parse("blue"),
-            Justification = Justify.Left
-        };
-        AnsiConsole.Write(rule);
+            var rule = new Rule($"[yellow]Version 11.0[/]")
+            {
+                Style = Style.Parse("blue"),
+                Justification = Justify.Left
+            };
+            AnsiConsole.Write(rule);
 
 
-        var infoPanel = new Panel(
-            "[grey]FeiSharp 11.0 (tags/v11.0, Jul 26 2026, 13:06:58) MSC v.2026 64 bit (AMD64) on win32[/]\n" +
-            "[grey]Type [green]\"help\"[/], [green]\"copyright\"[/], [green]\"credits\"[/] or [green]\"license\"[/] for more information.[/]")
-            .Border(BoxBorder.Rounded)
-            .BorderStyle(Style.Parse("grey"))
-            .Padding(1, 1, 1, 1);
+            var infoPanel = new Panel(
+                "[grey]FeiSharp 11.0 (tags/v11.0, Jul 26 2026, 13:06:58) MSC v.2026 64 bit (AMD64) on win32[/]\n" +
+                "[grey]Type [green]\"help\"[/], [green]\"copyright\"[/], [green]\"credits\"[/] or [green]\"license\"[/] for more information.[/]")
+                .Border(BoxBorder.Rounded)
+                .BorderStyle(Style.Parse("grey"))
+                .Padding(1, 1, 1, 1);
 
-        AnsiConsole.Write(infoPanel);
-        AnsiConsole.WriteLine();
+            AnsiConsole.Write(infoPanel);
+            AnsiConsole.WriteLine();
         }
 
         #endregion
@@ -1661,6 +1679,10 @@ Thumbs.db
                     }
                     Directory.SetCurrentDirectory(commandParts[1]);
                 }
+                else if(command == "signout")
+                {
+                    await SignOut();
+                }
                 else if (command.StartsWith("open"))
                 {
                     string path = "";
@@ -1729,7 +1751,8 @@ Thumbs.db
                 else if (command.StartsWith("copyboard"))
                 {
                     string[] copyboardArguments = [.. commandParts.Skip(1)];
-                    if (copyboardArguments.Length == 0) {
+                    if (copyboardArguments.Length == 0)
+                    {
                         AnsiConsole.MarkupLine("[red]/copyboard command needs[/] [yellow]1 argument[/] [red]at least[/]");
                         continue;
                     }
@@ -2035,43 +2058,32 @@ Thumbs.db
                 }
                 else if (command == "feedback")
                 {
-                    AnsiConsole.Markup("[yellow]Please enter your feedback: [/]");
-                    string feedback = Console.ReadLine();
-
-                    await AnsiConsole.Status()
-                        .StartAsync("[cyan]Sending feedback...[/]", async ctx =>
-                        {
-                            try
-                            {
-                                TcpClient client = new TcpClient(PublicIpFetcher.GetPublicIpAsync().Result, 6721);
-                                try
-                                {
-                                    NetworkStream stream = client.GetStream();
-                                    byte[] data = Encoding.UTF8.GetBytes(feedback);
-                                    await stream.WriteAsync(data, 0, data.Length);
-
-                                    var successPanel = new Panel("[green]✓ Feedback sent successfully![/]")
-                                        .Border(BoxBorder.Rounded)
-                                        .BorderStyle(Style.Parse("green"));
-                                    AnsiConsole.Write(successPanel);
-                                }
-                                catch
-                                {
-                                    var errorPanel = new Panel("[red]✗ Failed to send feedback[/]")
-                                        .Border(BoxBorder.Rounded)
-                                        .BorderStyle(Style.Parse("red"));
-                                    AnsiConsole.Write(errorPanel);
-                                }
-                                finally
-                                {
-                                    client.Close();
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                AnsiConsole.MarkupLine($"[red]Error: {ex.Message}[/]");
-                            }
-                        });
+                    await SubmitFeedback(CredentialManager.ReadCredential("FeiSharp:LoginToken")?.UserName);
+                }
+                else if (command == "community" || command.StartsWith("community "))
+                {
+                    string? communityUser = CredentialManager.ReadCredential("FeiSharp:LoginToken")?.UserName;
+                    bool browserOnly = commandParts.Length > 1
+                        && commandParts[1].Equals("browser", StringComparison.OrdinalIgnoreCase);
+                    if (browserOnly)
+                        await CommunityCommand.RunBrowserAsync(communityUser, gist, ID2, TOK);
+                    else
+                        await CommunityCommand.RunAsync(communityUser, gist, ID2, TOK);
+                }
+                else if (command == "chat" || command.StartsWith("chat "))
+                {
+                    string? chatUser = CredentialManager.ReadCredential("FeiSharp:LoginToken")?.UserName;
+                    bool browserOnly = commandParts.Length > 1
+                        && commandParts[1].Equals("browser", StringComparison.OrdinalIgnoreCase);
+                    if (browserOnly)
+                        await ChatCommand.RunBrowserAsync(chatUser, gist, ID2, TOK);
+                    else
+                        await ChatCommand.RunAsync(chatUser, gist, ID2, TOK);
+                }
+                else if (command == "farpkg" || command.StartsWith("farpkg "))
+                {
+                    string? farUser = CredentialManager.ReadCredential("FeiSharp:LoginToken")?.UserName;
+                    await FarPackageCommand.RunAsync(farUser, gist, ID2, TOK, commandParts);
                 }
                 else if (command.StartsWith("version"))
                 {
@@ -2254,6 +2266,246 @@ Thumbs.db
                 AnsiConsole.MarkupLine($"[red]Error[/]: [yellow]{ex.Message}[/]");
             }
         }
+    }
+    private static string GetMachineCode()
+    {
+        try
+        {
+            if (File.Exists(MachineCodePath))
+            {
+                string saved = File.ReadAllText(MachineCodePath).Trim();
+                if (!string.IsNullOrWhiteSpace(saved)) return saved;
+            }
+        }
+        catch
+        {
+            // Fall back to deriving a fresh code when the local cache is unavailable.
+        }
+
+        var fingerprint = new StringBuilder(Environment.MachineName);
+        fingerprint.Append('|').Append(Environment.UserName);
+        try
+        {
+            byte[]? address = NetworkInterface.GetAllNetworkInterfaces()
+                .Where(nic => nic.OperationalStatus == OperationalStatus.Up
+                    && nic.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+                .Select(nic => nic.GetPhysicalAddress().GetAddressBytes())
+                .FirstOrDefault(bytes => bytes.Length > 0 && bytes.Any(b => b != 0));
+            if (address != null) fingerprint.Append('|').Append(Convert.ToHexString(address));
+        }
+        catch
+        {
+            // Machine/user name still gives a stable fallback on restricted systems.
+        }
+
+        string code = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fingerprint.ToString())))[..16];
+        try
+        {
+            string? directory = Path.GetDirectoryName(MachineCodePath);
+            if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
+            File.WriteAllText(MachineCodePath, code);
+        }
+        catch
+        {
+            // A read-only profile still works; the code is derived deterministically.
+        }
+        return code;
+    }
+
+    private static int CountAccountsForMachine(JArray users, string machineCode)
+        => users.OfType<JObject>()
+            .Count(u => string.Equals((string?)u["machineCode"], machineCode, StringComparison.OrdinalIgnoreCase));
+
+    private static string HashPassword(string password)
+    {
+        byte[] salt = RandomNumberGenerator.GetBytes(SaltSize);
+        byte[] hash = Rfc2898DeriveBytes.Pbkdf2(
+            Encoding.UTF8.GetBytes(password),
+            salt,
+            HashIterations,
+            HashAlgorithmName.SHA256,
+            HashSize);
+
+        return $"{HashIterations}${Convert.ToBase64String(salt)}${Convert.ToBase64String(hash)}";
+    }
+    private static bool VerifyPassword(string password, string stored)
+    {
+        var parts = stored.Split('$');
+        if (parts.Length != 3) return false;
+
+        int iterations = int.Parse(parts[0]);
+        byte[] salt = Convert.FromBase64String(parts[1]);
+        byte[] expected = Convert.FromBase64String(parts[2]);
+
+        byte[] actual = Rfc2898DeriveBytes.Pbkdf2(
+            Encoding.UTF8.GetBytes(password),
+            salt,
+            iterations,
+            HashAlgorithmName.SHA256,
+            expected.Length);
+
+        return CryptographicOperations.FixedTimeEquals(actual, expected);
+    }
+    private async static Task SignOut()
+    {
+        CredentialManager.DeleteCredential("FeiSharp:LoginToken");
+        AnsiConsole.MarkupLine("You've been [yellow]signed out[/].");
+        AnsiConsole.MarkupLine("Please [yellow]sign in[/] with another account.");
+        await CheckIfSignIn();
+    }
+    private static void ShowGreeting(string username)
+    {
+        string greeting = DateTime.Now.Hour switch
+        {
+            >= 5 and < 12 => "morning",
+            >= 12 and < 18 => "afternoon",
+            _ => "night"
+        };
+        AnsiConsole.MarkupLine($"Good {greeting}, [yellow]{Markup.Escape(username)}[/]!");
+
+    }
+    static GistService gist = new GistService(TOK);
+    private async static Task SubmitFeedback(string username)
+    {
+        AnsiConsole.Markup("[yellow]Your feedback[/]: ");
+        string content = Console.ReadLine();
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            AnsiConsole.MarkupLine("[red]Feedback cannot be empty.[/]");
+            return;
+        }
+        if (content.Contains('\n') || content.Contains('\r'))
+        {
+            AnsiConsole.MarkupLine("[red]Feedback must be a single line.[/]");
+            return;
+        }
+        string rawUrl = await gist.GetLatestRawUrlAsync(ID1, "feedback.txt");
+        string existing = await gist.DownloadContentAsync(rawUrl);
+        string line = $"{username}:{content}";
+        string updated = string.IsNullOrWhiteSpace(existing)
+            ? line
+            : existing.TrimEnd() + Environment.NewLine + line;
+        await gist.UpdateGistAsync(ID1, "feedback.txt", updated);
+        AnsiConsole.MarkupLine("Thanks! Your feedback has been [yellow]submitted[/].");
+    }
+    private async static Task CheckIfSignIn()
+    {
+        var cred = CredentialManager.ReadCredential("FeiSharp:LoginToken");
+        string machineCode = GetMachineCode();
+
+        var rawUrl = await gist.GetLatestRawUrlAsync(ID, "fsAccountData.json");
+        var userInfoString = await gist.DownloadContentAsync(rawUrl);
+        var jobj = JObject.Parse(userInfoString);
+        if (cred != null)
+        {
+            ShowGreeting(cred.UserName);
+            return;
+        }
+        AnsiConsole.MarkupLine("You're not [yellow]signed in[/] yet. Please [yellow]sign in[/] or [yellow]create an account[/].");
+        AnsiConsole.Write(new Rule("[yellow]Sign in or create an account[/]")
+        {
+            Justification = Justify.Center,
+            Style = Style.Parse("cyan1")
+        });
+        string policyPath = Path.Combine(AppContext.BaseDirectory, "User_Privacy_Policy.txt");
+        string policyUri = new Uri(policyPath).AbsoluteUri;
+        AnsiConsole.MarkupLine($"By signing in, you agree to the [blue link={policyUri}]User Privacy Policy[/].");
+        while (true)
+        {
+            var choice = AnsiConsole.Prompt(
+                new SelectionPrompt<string>()
+                    .Title("[yellow]What would you like to do?[/]")
+                    .AddChoices("Sign in", "Create an account"));
+            AnsiConsole.Markup("[yellow]Username[/]: ");
+            string username = Console.ReadLine()?.Trim();
+            AnsiConsole.Markup("[yellow]Password[/]: ");
+            string password = ReadPassword();
+            if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password))
+            {
+                AnsiConsole.MarkupLine("[red]Username and password cannot be empty.[/]");
+                continue;
+            }
+            var users = (JArray)jobj["users"];
+            JObject FindUser(string name) =>
+                users.OfType<JObject>().FirstOrDefault(u => (string)u["username"] == name);
+            if (choice == "Sign in")
+            {
+                var u = FindUser(username);
+                if (u == null || !VerifyPassword(password, (string)u["password"]))
+                {
+                    AnsiConsole.MarkupLine("[red]Incorrect username or password.[/]");
+                    continue;
+                }
+                if (u["machineCode"] == null)
+                {
+                    u["machineCode"] = machineCode;
+                    await gist.UpdateGistAsync(ID, "fsAccountData.json", jobj.ToString());
+                }
+                CredentialManager.WriteCredential(
+                    applicationName: "FeiSharp:LoginToken",
+                    userName: username,
+                    secret: password,
+                    persistence: CredentialPersistence.LocalMachine);
+                AnsiConsole.MarkupLine("Signed in [yellow]successfully[/].");
+                ShowGreeting(username);
+                return;
+            }
+            if (FindUser(username) != null)
+            {
+                AnsiConsole.MarkupLine("[red]That username is already taken.[/]");
+                continue;
+            }
+            int accountsOnMachine = CountAccountsForMachine(users, machineCode);
+            if (accountsOnMachine >= MaxAccountsPerMachine)
+            {
+                AnsiConsole.MarkupLine($"[red]This machine already has {accountsOnMachine} accounts (limit {MaxAccountsPerMachine}).[/]");
+                continue;
+            }
+            users.Add(new JObject
+            {
+                ["username"] = username,
+                ["password"] = HashPassword(password),
+                ["machineCode"] = machineCode,
+                ["createdAt"] = DateTimeOffset.UtcNow.ToString("O")
+            });
+            await gist.UpdateGistAsync(ID, "fsAccountData.json", jobj.ToString());
+            CredentialManager.WriteCredential(
+                applicationName: "FeiSharp:LoginToken",
+                userName: username,
+                secret: password,
+                persistence: CredentialPersistence.LocalMachine);
+            AnsiConsole.MarkupLine("Account created and signed in [yellow]successfully[/].");
+            ShowGreeting(username);
+            return;
+        }
+    }
+    private static string ReadPassword()
+    {
+        var sb = new StringBuilder();
+        while (true)
+        {
+            var key = Console.ReadKey(intercept: true);
+            if (key.Key == ConsoleKey.Enter)
+            {
+                Console.WriteLine();
+                break;
+            }
+            if (key.Key == ConsoleKey.Backspace)
+            {
+                if (sb.Length > 0)
+                {
+                    sb.Length--;
+                    Console.Write("\b \b");
+                }
+                continue;
+            }
+            if (!char.IsControl(key.KeyChar))
+            {
+                sb.Append(key.KeyChar);
+                Console.Write('*');
+            }
+        }
+        return sb.ToString();
     }
 
     public static bool IsConnectedToInternet()
@@ -2439,7 +2691,7 @@ Thumbs.db
 
             global::System.String sourceCode = scode;
             sourceCode = default_functions + ProProcesser(sourceCode);
-            if(sourceCode.EndsWith("\""))
+            if (sourceCode.EndsWith("\""))
                 sourceCode = sourceCode[..^1];
             if (ExecutionCancellation.IsCancellationRequested)
             {

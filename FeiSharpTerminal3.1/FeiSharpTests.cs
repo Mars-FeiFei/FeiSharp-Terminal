@@ -25,6 +25,21 @@ public static class FeiSharpTests
     }
     static (string Name, Action Test)[] tests = new (string Name, Action Test)[]
     {
+        ("Async Await FeiSharp Task Test", () => {
+            RunFeiSharpCode(@"
+async function addLater(left, right) {
+    return left + right;
+}
+var pending = addLater(19, 23);
+var result = await pending;",
+                new ExpectedVariable("result", 42));
+        }),
+        ("Task Start Lambda Test", () => {
+            RunFeiSharpCode(@"
+var work = task.start(() => { return 6 * 7; });
+var result = await work;",
+                new ExpectedVariable("result", 42));
+        }),
         ("Static Class Method Statement Test", () => {
             RunFeiSharpCode(@"
 class console {
@@ -745,6 +760,55 @@ for(var a = 0; a < 100; a = a + 1) {
     }
 }",new ExpectedVariable("nestSum", 10000));
         }),
+        ("UI Event Binding Scope Test", () => {
+            var button = new System.Windows.Forms.Button();
+            var parser = CreateParser(@"
+var hits = 0;
+function onClick(sender, args) { hits = hits + 1; }
+ui.on(button, ""Click"", ""onClick"");
+");
+            parser._variables["button"] = button;
+            parser.ParseStatements();
+
+            // A second parser must not steal the first parser's UI callbacks.
+            var unrelated = CreateParser("var unrelated = 1;");
+            unrelated.ParseStatements();
+
+            button.PerformClick();
+            var actual = parser._variables["hits"]?.ToString();
+            if (actual != "1")
+                throw new AssertionException($"Expected hits=1 after UI event, got {actual ?? "null"}");
+        }),
+        ("Member Event And Property Test", () => {
+            var button = new System.Windows.Forms.Button();
+            var parser = CreateParser(@"
+var hits = 0;
+function onClick(sender, args) { hits = hits + 1; }
+button.Click += onClick;
+button.Text = ""Hello"";
+var caption = button.Text;
+");
+            parser._variables["button"] = button;
+            parser.ParseStatements();
+            button.PerformClick();
+
+            var hits = parser._variables["hits"]?.ToString();
+            if (hits != "1")
+                throw new AssertionException($"Expected hits=1 after member event, got {hits ?? "null"}");
+            if (parser._variables["caption"]?.ToString() != "Hello")
+                throw new AssertionException("Member property get did not return the assigned value");
+            if (button.Text != "Hello")
+                throw new AssertionException("Member property set did not update the control");
+        }),
+        ("Member Event Lambda Test", () => {
+            var button = new System.Windows.Forms.Button();
+            var parser = CreateParser("button.Click += (sender, args) => { button.Tag = 42; };");
+            parser._variables["button"] = button;
+            parser.ParseStatements();
+            button.PerformClick();
+            if (button.Tag?.ToString() != "42")
+                throw new AssertionException($"Lambda event handler did not run, Tag={button.Tag ?? "null"}");
+        }),
     };
     public static void RunAllTests()
     {
@@ -950,6 +1014,19 @@ for(var a = 0; a < 100; a = a + 1) {
     {
         public AssertionException(string message) : base(message) { }
     }
+    static Parser CreateParser(string code)
+    {
+        Lexer lexer = new(code);
+        List<Token> tokens = [];
+        Token token;
+        do
+        {
+            token = lexer.NextToken();
+            tokens.Add(token);
+        } while (token.Type != TokenTypes.EndOfFile);
+        return new Parser(tokens);
+    }
+
     static void RunFeiSharpCode(string code, params ExpectedVariable[] expectedVariables)
     {
         Lexer lexer = new(code);

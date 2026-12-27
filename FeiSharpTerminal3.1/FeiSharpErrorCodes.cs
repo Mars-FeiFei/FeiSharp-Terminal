@@ -13,6 +13,7 @@ internal static class FeiSharpErrorCodes
     internal const string InvalidDeclaration = "FS2005";
     internal const string InvalidControlFlow = "FS2006";
     internal const string InvalidAssignment = "FS2007";
+    internal const string UnterminatedBlock = "FS2008";
 
     internal const string UndefinedSymbol = "FS3004";
     internal const string InvalidArgument = "FS3005";

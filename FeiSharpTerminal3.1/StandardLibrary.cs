@@ -18,10 +18,14 @@ namespace FeiSharpStudio;
 /// needs. Script declarations are resolved before this library, so users can
 /// still replace a built-in function or class deliberately.
 /// </summary>
+public interface IUiEventHost
+{
+    Func<IReadOnlyList<object?>, object?>? BindUiFunction(string handlerName);
+    Func<IReadOnlyList<object?>, object?>? BindUiMethod(object target, string methodName);
+}
+
 internal static class StandardLibrary
 {
-    internal static Func<string, IReadOnlyList<object?>, object?>? UiFunctionInvoker { get; set; }
-    internal static Func<object, string, IReadOnlyList<object?>, object?>? UiMethodInvoker { get; set; }
     private static readonly HashSet<string> GlobalFunctions = new(StringComparer.OrdinalIgnoreCase)
     {
         "len",
@@ -101,7 +105,7 @@ internal static class StandardLibrary
         };
     }
 
-    internal static object InvokeStatic(string className, string memberName, IReadOnlyList<object?> args)
+    internal static object InvokeStatic(string className, string memberName, IReadOnlyList<object?> args, IUiEventHost? uiEventHost = null)
     {
         try
         {
@@ -123,7 +127,7 @@ internal static class StandardLibrary
             if (className == "console")
                 return InvokeConsole(memberName, args);
             if (className == "ui")
-                return InvokeUi(memberName, args);
+                return InvokeUi(memberName, args, uiEventHost);
             throw new StandardLibraryException(FeiSharpErrorCodes.UndefinedSymbol, $"Unknown standard class: {className}.");
         }
         catch (StandardLibraryException)
@@ -386,7 +390,7 @@ internal static class StandardLibrary
 
     // FeiSharp UI is intentionally an ordinary standard class: scripts use
     // ui.createForm(...) and ui.createButton(...), not a second markup syntax.
-    private static object InvokeUi(string memberName, IReadOnlyList<object?> args)
+    private static object InvokeUi(string memberName, IReadOnlyList<object?> args, IUiEventHost? uiEventHost)
     {
         const string api = "ui";
         switch (memberName.ToLowerInvariant())
@@ -441,20 +445,24 @@ internal static class StandardLibrary
                 propertyToSet.SetValue(args[0], ConvertUiValue(args[2], propertyToSet.PropertyType)); return true;
             case "on":
                 RequireArgumentCount("ui.on", args, 3);
-                if (args[0] == null || UiFunctionInvoker == null) throw new StandardLibraryException(FeiSharpErrorCodes.TypeMismatch, "ui.on expects an event source and a loaded FeiSharp function.");
+                if (args[0] == null || uiEventHost == null) throw new StandardLibraryException(FeiSharpErrorCodes.TypeMismatch, "ui.on expects an event source and a loaded FeiSharp function.");
                 var eventTarget = args[0];
                 var eventInfo = eventTarget.GetType().GetEvent(ToText(args[1], api), BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
                 if (eventInfo?.EventHandlerType == null) throw new StandardLibraryException(FeiSharpErrorCodes.UndefinedSymbol, $"UI event '{args[1]}' was not found.");
                 var handlerName = ToText(args[2], api);
-                eventInfo.AddEventHandler(eventTarget, CreateUiEventHandler(eventInfo.EventHandlerType, handlerName)); return true;
+                var handler = uiEventHost.BindUiFunction(handlerName)
+                    ?? throw new StandardLibraryException(FeiSharpErrorCodes.UndefinedSymbol, $"UI event handler '{handlerName}' was not found.");
+                eventInfo.AddEventHandler(eventTarget, CreateUiEventHandler(eventInfo.EventHandlerType, handler)); return true;
             case "onmethod":
                 RequireArgumentCount("ui.onMethod", args, 4);
-                if (args[0] == null || args[2] == null || UiMethodInvoker == null) throw new StandardLibraryException(FeiSharpErrorCodes.TypeMismatch, "ui.onMethod expects an event source, a FeiSharp object, and a method name.");
+                if (args[0] == null || args[2] == null || uiEventHost == null) throw new StandardLibraryException(FeiSharpErrorCodes.TypeMismatch, "ui.onMethod expects an event source, a FeiSharp object, and a method name.");
                 var methodEventTarget = args[0];
                 var methodEventInfo = methodEventTarget.GetType().GetEvent(ToText(args[1], api), BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
                 if (methodEventInfo?.EventHandlerType == null) throw new StandardLibraryException(FeiSharpErrorCodes.UndefinedSymbol, $"UI event '{args[1]}' was not found.");
-                eventInfo = methodEventInfo;
-                eventInfo.AddEventHandler(methodEventTarget, CreateUiMethodEventHandler(eventInfo.EventHandlerType, args[2], ToText(args[3], api))); return true;
+                var methodName = ToText(args[3], api);
+                var methodHandler = uiEventHost.BindUiMethod(args[2], methodName)
+                    ?? throw new StandardLibraryException(FeiSharpErrorCodes.UndefinedSymbol, $"UI event handler method '{methodName}' was not found.");
+                methodEventInfo.AddEventHandler(methodEventTarget, CreateUiEventHandler(methodEventInfo.EventHandlerType, methodHandler)); return true;
             default: throw new StandardLibraryException(FeiSharpErrorCodes.UndefinedSymbol, $"Undefined UI method: ui.{memberName}.");
         }
     }
@@ -467,26 +475,15 @@ internal static class StandardLibrary
         initialize(control, ToText(args[1], "ui")); form.Controls.Add(control); return control;
     }
 
-    private static Delegate CreateUiEventHandler(Type eventType, string handlerName)
+    internal static Delegate CreateUiEventHandler(Type eventType, Func<IReadOnlyList<object?>, object?> handler)
     {
         var invoke = eventType.GetMethod("Invoke") ?? throw new StandardLibraryException(FeiSharpErrorCodes.TypeMismatch, "Invalid UI event type.");
         var parameters = invoke.GetParameters().Select(p => Expression.Parameter(p.ParameterType, p.Name)).ToArray();
         var args = Expression.NewArrayInit(typeof(object), parameters.Select(p => Expression.Convert(p, typeof(object))));
-        var call = Expression.Call(typeof(StandardLibrary), nameof(DispatchUiEvent), null, Expression.Constant(handlerName), args);
-        Expression body = invoke.ReturnType == typeof(void) ? Expression.Block(call, Expression.Empty()) : call;
-        return Expression.Lambda(eventType, body, parameters).Compile();
-    }
-
-    public static object? DispatchUiEvent(string handlerName, object?[] args) => UiFunctionInvoker?.Invoke(handlerName, args);
-
-    public static object? DispatchUiMethodEvent(object target, string methodName, object?[] args) => UiMethodInvoker?.Invoke(target, methodName, args);
-
-    private static Delegate CreateUiMethodEventHandler(Type eventType, object target, string methodName)
-    {
-        var invoke = eventType.GetMethod("Invoke") ?? throw new StandardLibraryException(FeiSharpErrorCodes.TypeMismatch, "Invalid UI event type.");
-        var parameters = invoke.GetParameters().Select(p => Expression.Parameter(p.ParameterType, p.Name)).ToArray();
-        var args = Expression.NewArrayInit(typeof(object), parameters.Select(p => Expression.Convert(p, typeof(object))));
-        var call = Expression.Call(typeof(StandardLibrary), nameof(DispatchUiMethodEvent), null, Expression.Constant(target), Expression.Constant(methodName), args);
+        var call = Expression.Call(
+            Expression.Constant(handler),
+            typeof(Func<IReadOnlyList<object?>, object?>).GetMethod("Invoke")!,
+            Expression.Convert(args, typeof(IReadOnlyList<object?>)));
         Expression body = invoke.ReturnType == typeof(void) ? Expression.Block(call, Expression.Empty()) : call;
         return Expression.Lambda(eventType, body, parameters).Compile();
     }

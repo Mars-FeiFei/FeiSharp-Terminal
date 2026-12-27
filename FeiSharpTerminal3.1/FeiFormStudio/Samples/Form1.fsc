@@ -1,0 +1,9 @@
+import FeiSharp.UI;
+var form = ui.createForm("FeiSharp Form", 720, 460);
+var button1 = ui.create(form, "Button", "飞飞柑+1", 399, 199, 249, 76);
+var label1 = ui.create(form, "Label", "0", 687, 217, 41, 46);
+function onClick(sender, args){
+    ui.set(label1, "Text", (ui.get(label1, "Text") as integer + 1) as string);
+}
+ui.on(button1, "Click", "onClick");
+ui.show(form);

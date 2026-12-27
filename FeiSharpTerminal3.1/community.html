@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>FeiSharp Community</title>
+<style>
+  :root {
+    --bg: #080b16; --bg-soft: #0f1528; --card: rgba(19, 27, 48, 0.86);
+    --card-hover: rgba(25, 36, 64, 0.94); --line: rgba(140, 165, 220, 0.16);
+    --text: #e8edff; --muted: #93a0c4; --accent: #7c9cff; --accent-2: #b06cff;
+    --like: #ff6b9d; --ok: #4ee6b6; --shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; color: var(--text);
+    font-family: "Segoe UI", "Microsoft YaHei", Inter, system-ui, sans-serif;
+    background:
+      radial-gradient(900px 500px at 12% -10%, rgba(124, 156, 255, 0.22), transparent 60%),
+      radial-gradient(760px 460px at 90% 0%, rgba(176, 108, 255, 0.18), transparent 60%),
+      linear-gradient(180deg, var(--bg), var(--bg-soft));
+  }
+  body::before {
+    content: ""; position: fixed; inset: 0; pointer-events: none;
+    background-image: linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px),
+                      linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px);
+    background-size: 44px 44px; mask-image: linear-gradient(180deg, black, transparent 70%);
+  }
+  .wrap { position: relative; max-width: 1080px; margin: 0 auto; padding: 46px 24px 80px; }
+  header { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 16px; }
+  .logo {
+    width: 54px; height: 54px; border-radius: 16px; display: grid; place-items: center;
+    font-weight: 800; font-size: 22px; background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    box-shadow: 0 12px 30px rgba(124, 156, 255, 0.35);
+  }
+  h1 { margin: 0; font-size: 30px; letter-spacing: .4px;
+    background: linear-gradient(90deg, #fff, #b8c8ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .sub { margin-top: 6px; color: var(--muted); font-size: 14px; }
+  .stats { display: flex; gap: 10px; flex-wrap: wrap; }
+  .stat { min-width: 104px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 14px;
+    background: rgba(14, 21, 40, .7); backdrop-filter: blur(12px); }
+  .stat b { display: block; font-size: 20px; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  .toolbar { margin: 30px 0 20px; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .search { flex: 1 1 300px; position: relative; }
+  .search input { width: 100%; padding: 13px 16px 13px 42px; border-radius: 14px;
+    border: 1px solid var(--line); background: rgba(11, 17, 34, .85); color: var(--text); outline: none; font-size: 14px; }
+  .search input:focus { border-color: rgba(124,156,255,.65); box-shadow: 0 0 0 3px rgba(124,156,255,.12); }
+  .search::before { content: "⌕"; position: absolute; left: 15px; top: 10px; color: var(--muted); font-size: 18px; }
+  .tabs { display: flex; gap: 8px; }
+  .tab, .primary {
+    padding: 11px 16px; border-radius: 12px; border: 1px solid var(--line);
+    background: rgba(14,21,40,.7); color: var(--muted); cursor: pointer; font-size: 13px;
+  }
+  .tab.active { color: #fff; border-color: rgba(124,156,255,.7); background: rgba(124,156,255,.18); }
+  .primary { color: #fff; border-color: rgba(124,156,255,.7); background: linear-gradient(135deg, rgba(124,156,255,.55), rgba(176,108,255,.5)); }
+  .primary:hover { filter: brightness(1.12); }
+  .note { margin-bottom: 22px; color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 12px var(--ok); }
+  .posts { display: grid; gap: 18px; }
+  .post { border: 1px solid var(--line); border-radius: 20px; padding: 22px; background: var(--card);
+    box-shadow: var(--shadow); backdrop-filter: blur(14px);
+    transition: transform .18s ease, border-color .18s ease, background .18s ease; }
+  .post:hover { transform: translateY(-3px); border-color: rgba(124,156,255,.45); background: var(--card-hover); }
+  .post-head { display: flex; gap: 14px; align-items: flex-start; }
+  .avatar { flex: 0 0 42px; height: 42px; border-radius: 13px; display: grid; place-items: center; font-weight: 700;
+    background: linear-gradient(135deg, rgba(124,156,255,.5), rgba(176,108,255,.45)); }
+  .post h2 { margin: 0; font-size: 19px; font-weight: 700; }
+  .meta { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .badge { margin-left: auto; padding: 5px 10px; border-radius: 999px; color: var(--accent);
+    border: 1px solid rgba(124,156,255,.35); font-size: 11px; }
+  .mine { border-color: rgba(78,230,182,.5); color: var(--ok); }
+  .markdown { margin-top: 16px; line-height: 1.7; font-size: 14px; color: #dce4ff; }
+  .markdown.preview { max-height: 190px; overflow: hidden; position: relative; }
+  .markdown.preview::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 54px;
+    background: linear-gradient(transparent, var(--card)); }
+  .markdown h1, .markdown h2, .markdown h3 { margin: 12px 0 8px; color: #fff; }
+  .markdown h1 { font-size: 22px; } .markdown h2 { font-size: 19px; } .markdown h3 { font-size: 16px; }
+  .markdown p { margin: 8px 0; }
+  .markdown code { padding: 2px 6px; border-radius: 6px; background: rgba(124,156,255,.14);
+    color: #c8d6ff; font-family: Consolas, "Courier New", monospace; }
+  .markdown pre { padding: 14px 16px; border-radius: 12px; overflow: auto; background: rgba(5, 9, 20, .8); border: 1px solid var(--line); }
+  .markdown pre code { padding: 0; background: none; }
+  .markdown blockquote { margin: 10px 0; padding: 8px 14px; border-left: 3px solid var(--accent-2);
+    background: rgba(176,108,255,.08); color: var(--muted); }
+  .markdown a { color: var(--accent); text-decoration: none; }
+  .post-foot { display: flex; align-items: center; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
+  .action { padding: 7px 12px; border-radius: 10px; border: 1px solid var(--line);
+    background: rgba(11,17,34,.7); color: var(--muted); cursor: pointer; font-size: 12px; }
+  .action:hover { color: #fff; border-color: rgba(124,156,255,.6); }
+  .action.liked { color: var(--like); border-color: rgba(255,107,157,.5); background: rgba(255,107,157,.09); }
+  .toggle { margin-left: auto; padding: 8px 14px; border-radius: 10px; cursor: pointer;
+    border: 1px solid rgba(124,156,255,.4); background: rgba(124,156,255,.12); color: #dce6ff; }
+  .replies { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); display: grid; gap: 12px; }
+  .reply { padding: 14px 16px; border-radius: 14px; background: rgba(8, 13, 27, .65); border: 1px solid var(--line); }
+  .reply .markdown { margin-top: 0; }
+  .far-card { margin-top: 16px; display: flex; align-items: center; gap: 12px; padding: 13px 16px; border-radius: 14px;
+    border: 1px solid rgba(78,230,182,.35); background: linear-gradient(135deg, rgba(78,230,182,.09), rgba(124,156,255,.07)); }
+  .far-icon { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; font-size: 18px;
+    background: rgba(78,230,182,.16); flex: 0 0 auto; }
+  .far-info { min-width: 0; flex: 1; }
+  .far-info b { font-size: 13px; color: #e8edff; word-break: break-all; }
+  .far-info div { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .far-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .far-btn { padding: 7px 12px; border-radius: 10px; cursor: pointer; font-size: 12px;
+    border: 1px solid rgba(124,156,255,.45); background: rgba(124,156,255,.13); color: #dce6ff; }
+  .far-btn:hover { background: rgba(124,156,255,.28); }
+  .far-attach { margin-top: 14px; display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+  .far-attach input[type=file] { flex: 1; font-size: 12px; color: var(--muted); }
+  .far-attach .chip { padding: 5px 10px; border-radius: 9px; background: rgba(78,230,182,.12);
+    border: 1px solid rgba(78,230,182,.4); color: var(--ok); font-size: 11px; }
+  .empty { padding: 60px 20px; text-align: center; color: var(--muted); border: 1px dashed var(--line); border-radius: 20px; }
+  .modal { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px;
+    background: rgba(4,7,15,.72); backdrop-filter: blur(8px); }
+  .modal[hidden] { display: none; }
+  .modal-card { width: min(720px, 100%); border-radius: 20px; border: 1px solid var(--line);
+    background: linear-gradient(180deg, #151d35, #0d1325); box-shadow: var(--shadow); padding: 22px; }
+  .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .modal-head h2 { margin: 0; font-size: 20px; }
+  .close { border: 0; background: transparent; color: var(--muted); font-size: 24px; cursor: pointer; }
+  .field { width: 100%; margin-top: 16px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line);
+    background: rgba(7,11,23,.85); color: var(--text); outline: none; font-size: 14px; }
+  .field:focus { border-color: rgba(124,156,255,.7); }
+  textarea.field { min-height: 150px; resize: vertical; font-family: Consolas, "Courier New", monospace; line-height: 1.6; }
+  .preview-box { margin-top: 14px; padding: 14px; border-radius: 12px; border: 1px solid var(--line);
+    background: rgba(7,11,23,.6); max-height: 220px; overflow: auto; }
+  .modal-actions { margin-top: 18px; display: flex; justify-content: flex-end; gap: 10px; }
+  .toast { position: fixed; right: 24px; bottom: 24px; z-index: 30; padding: 12px 18px; border-radius: 12px;
+    background: rgba(16,24,44,.95); border: 1px solid rgba(78,230,182,.5); color: var(--text); font-size: 13px;
+    box-shadow: var(--shadow); opacity: 0; transform: translateY(10px); transition: .2s; pointer-events: none; }
+  .toast.show { opacity: 1; transform: none; }
+  .toast.error { border-color: rgba(255,107,107,.6); }
+  @media (max-width: 720px) { .wrap { padding: 28px 14px 60px; } h1 { font-size: 24px; } .post { padding: 16px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="logo">F#</div>
+      <div><h1>FeiSharp Community</h1><div class="sub" id="subtitle">Community snapshot</div></div>
+    </div>
+    <div class="stats" id="stats"></div>
+  </header>
+
+  <div class="toolbar">
+    <div class="search"><input id="search" type="search" placeholder="搜索标题、作者或内容..." /></div>
+    <div class="tabs">
+      <button class="tab active" data-filter="all">全部帖子</button>
+      <button class="tab" data-filter="mine">我的帖子</button>
+      <button class="tab" data-filter="liked">我点赞的</button>
+    </div>
+    <button class="primary" id="newPostBtn">+ 发布帖子</button>
+  </div>
+
+  <div class="note"><span class="dot"></span><span id="generated"></span></div>
+  <main class="posts" id="posts"></main>
+</div>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-card">
+    <div class="modal-head"><h2 id="modalTitle">发布帖子</h2><button class="close" id="closeModal">×</button></div>
+    <input class="field" id="titleInput" placeholder="帖子标题" />
+    <textarea class="field" id="editor" placeholder="支持 Markdown..."></textarea>
+    <div class="far-attach">
+      <span>附件</span>
+      <input type="file" id="farFileInput" accept=".far,application/json" />
+      <span class="chip" id="farChip" hidden></span>
+    </div>
+    <div class="preview-box markdown" id="preview"></div>
+    <div class="modal-actions">
+      <button class="tab" id="cancelModal">取消</button>
+      <button class="primary" id="submitModal">提交</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="far-viewer.js"></script>
+<script>
+const DATA = __COMMUNITY_DATA__;
+const GIST_ID = DATA.gistId || "";
+const TOKEN = DATA.token || "";
+const API = "https://api.github.com/gists/" + GIST_ID;
+const POSTS_FILE = "community.json";
+const LIKES_FILE = "community-likes.json";
+const USER = DATA.currentUser || "unknown";
+
+function escapeHtml(value) {
+  return String(value == null ? "" : value)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function inlineMarkdown(text) {
+  let s = escapeHtml(text);
+  s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
+  s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  return s;
+}
+
+function renderMarkdown(source) {
+  const lines = String(source || "").replace(/\r\n?/g, "\n").split("\n");
+  let html = "", inCode = false, listType = null;
+  const closeList = () => { if (listType) { html += "</" + listType + ">"; listType = null; } };
+  for (const raw of lines) {
+    const line = raw.trimEnd();
+    const trimmed = line.trim();
+    if (trimmed.startsWith("```")) {
+      closeList();
+      if (inCode) { html += "</code></pre>"; inCode = false; }
+      else { html += "<pre><code>"; inCode = true; }
+      continue;
+    }
+    if (inCode) { html += escapeHtml(line) + "\n"; continue; }
+    if (!trimmed) { closeList(); continue; }
+    if (/^---+$/.test(trimmed)) { closeList(); html += "<hr/>"; continue; }
+    const heading = trimmed.match(/^(#{1,6})\s+(.*)$/);
+    if (heading) {
+      closeList();
+      const level = Math.min(heading[1].length + 1, 6);
+      html += "<h" + level + ">" + inlineMarkdown(heading[2]) + "</h" + level + ">";
+      continue;
+    }
+    if (trimmed.startsWith("> ")) { closeList(); html += "<blockquote>" + inlineMarkdown(trimmed.slice(2)) + "</blockquote>"; continue; }
+    const bullet = trimmed.match(/^[-*]\s+(.*)$/);
+    if (bullet) {
+      if (listType !== "ul") { closeList(); html += "<ul>"; listType = "ul"; }
+      html += "<li>" + inlineMarkdown(bullet[1]) + "</li>"; continue;
+    }
+    const numbered = trimmed.match(/^\d+\.\s+(.*)$/);
+    if (numbered) {
+      if (listType !== "ol") { closeList(); html += "<ol>"; listType = "ol"; }
+      html += "<li>" + inlineMarkdown(numbered[1]) + "</li>"; continue;
+    }
+    closeList(); html += "<p>" + inlineMarkdown(trimmed) + "</p>";
+  }
+  closeList();
+  if (inCode) html += "</code></pre>";
+  return html || '<p class="muted">No content.</p>';
+}
+
+function formatDate(raw) {
+  const d = new Date(raw);
+  return isNaN(d.getTime()) ? String(raw || "") :
+    d.toLocaleString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
+function stripPost(p) {
+  const post = { id: p.id, author: p.author, title: p.title, content: p.content, createdAt: p.createdAt,
+    replies: (p.replies || []).map(stripReply) };
+  if (p.attachment && p.attachment.far) post.attachment = p.attachment;
+  return post;
+}
+function stripReply(r) {
+  const reply = { id: r.id, author: r.author, content: r.content, createdAt: r.createdAt };
+  if (r.attachment && r.attachment.far) reply.attachment = r.attachment;
+  return reply;
+}
+function newId() {
+  const d = new Date();
+  return d.toISOString().replace(/\D/g, "").slice(0, 17) + "-" + Math.random().toString(16).slice(2, 6);
+}
+
+let COMMUNITY = { posts: (DATA.posts || []).map(stripPost), chats: DATA.chats || [], packages: DATA.packages || [] };
+let LIKES = { likes: DATA.likes || {} };
+
+function likeKey(prefix, id) { return prefix + ":" + id; }
+function getLikers(key) {
+  if (!LIKES.likes[key]) LIKES.likes[key] = [];
+  return LIKES.likes[key];
+}
+function likeCount(prefix, id) { return getLikers(likeKey(prefix, id)).length; }
+function likedByMe(prefix, id) { return getLikers(likeKey(prefix, id)).indexOf(USER) >= 0; }
+function toggleLikeLocal(prefix, id) {
+  const list = getLikers(likeKey(prefix, id));
+  const at = list.indexOf(USER);
+  if (at >= 0) list.splice(at, 1); else list.push(USER);
+}
+
+function authHeaders(withJson) {
+  const headers = { Authorization: "Bearer " + TOKEN, Accept: "application/vnd.github+json" };
+  if (withJson) headers["Content-Type"] = "application/json";
+  return headers;
+}
+
+function toast(message, isError) {
+  const el = document.getElementById("toast");
+  el.textContent = message;
+  el.className = "toast show" + (isError ? " error" : "");
+  setTimeout(() => { el.className = "toast"; }, 2600);
+}
+
+async function loadFromGist() {
+  if (!GIST_ID || !TOKEN) throw new Error("Gist configuration is missing.");
+  const response = await fetch(API, { headers: authHeaders(false), cache: "no-store" });
+  if (!response.ok) throw new Error("Gist read failed: " + response.status);
+  const meta = await response.json();
+  async function readFile(name, fallback) {
+    const entry = meta.files && meta.files[name];
+    if (!entry) return fallback;
+    const text = await fetch(entry.raw_url + "?_=" + Date.now(), { cache: "no-store" }).then(r => r.text());
+    return text.trim() ? JSON.parse(text) : fallback;
+  }
+  const postsDoc = await readFile(POSTS_FILE, { posts: [] });
+  const likesDoc = await readFile(LIKES_FILE, { likes: {} });
+  const doc = postsDoc && typeof postsDoc === "object" ? postsDoc : {};
+  doc.posts = Array.isArray(doc.posts) ? doc.posts.map(stripPost) : [];
+  COMMUNITY = doc;
+  LIKES = { likes: likesDoc.likes && typeof likesDoc.likes === "object" ? likesDoc.likes : {} };
+  render();
+}
+
+async function saveToGist() {
+  const files = {};
+  files[POSTS_FILE] = { content: JSON.stringify(COMMUNITY, null, 2) };
+  files[LIKES_FILE] = { content: JSON.stringify(LIKES, null, 2) };
+  const response = await fetch(API, {
+    method: "PATCH", headers: authHeaders(true), body: JSON.stringify({ files })
+  });
+  if (!response.ok) throw new Error("Gist write failed: " + response.status);
+}
+
+function act(task, successMessage) {
+  task();
+  render();
+  toast("已更新，正在同步...");
+  saveToGist()
+    .then(() => toast(successMessage))
+    .catch(error => toast("同步失败，本地修改已保留: " + String(error && error.message ? error.message : error), true));
+}
+
+const postsRoot = document.getElementById("posts");
+const searchInput = document.getElementById("search");
+let currentFilter = "all";
+const expandedPosts = new Set();
+
+function setFilter(filter) {
+  currentFilter = filter;
+  document.querySelectorAll(".tab").forEach(tab =>
+    tab.classList.toggle("active", tab.dataset.filter === filter));
+}
+
+function renderReply(reply) {
+  const farCard = renderFarCard(reply.attachment, "reply-" + reply.id);
+  return '<div class="reply">' +
+    '<div class="meta">' + escapeHtml(reply.author) + ' · ' + escapeHtml(formatDate(reply.createdAt)) + '</div>' +
+    '<div class="markdown">' + renderMarkdown(reply.content) + '</div>' +
+    farCard +
+    '<button class="action ' + (likedByMe("reply", reply.id) ? "liked" : "") + '" data-action="like-reply" data-reply-id="' + escapeHtml(reply.id) + '">♥ ' + likeCount("reply", reply.id) + '</button>' +
+    '</div>';
+}
+
+function renderFarCard(attachment, key) {
+  if (!attachment || !attachment.far) return "";
+  FarViewer.register(key, attachment);
+  const meta = (attachment.fileCount || 0) + " 个文件 · " + FarViewer.sizeText(attachment.size) +
+    (attachment.archiveName ? " · " + escapeHtml(attachment.archiveName) : "");
+  return '<div class="far-card">' +
+    '<div class="far-icon">▤</div>' +
+    '<div class="far-info"><b>' + escapeHtml(attachment.name || "project.far") + '</b>' +
+    '<div>' + meta + '</div></div>' +
+    '<div class="far-actions">' +
+      '<button class="far-btn" data-action="view-far" data-far-key="' + escapeHtml(key) + '">查看源码 / .feiproj</button>' +
+      '<button class="far-btn" data-action="download-far" data-far-key="' + escapeHtml(key) + '">下载 .far</button>' +
+    '</div></div>';
+}
+
+function renderPost(post, index) {
+  const replies = post.replies || [];
+  const mine = post.author === USER;
+  const expanded = expandedPosts.has(post.id);
+  const farCard = renderFarCard(post.attachment, "post-" + post.id);
+  return '<article class="post" data-post-id="' + escapeHtml(post.id) + '">' +
+    '<div class="post-head">' +
+      '<div class="avatar">' + escapeHtml((post.author || "?").slice(0, 1).toUpperCase()) + '</div>' +
+      '<div><h2>' + escapeHtml(post.title) + '</h2>' +
+      '<div class="meta">' + escapeHtml(post.author) + ' · ' + escapeHtml(formatDate(post.createdAt)) + '</div></div>' +
+      '<span class="badge ' + (mine ? "mine" : "") + '">' + (mine ? "MINE" : "#" + (index + 1)) + '</span>' +
+    '</div>' +
+    '<div class="markdown preview">' + renderMarkdown(post.content) + '</div>' +
+    farCard +
+    '<div class="post-foot">' +
+      '<button class="action ' + (likedByMe("post", post.id) ? "liked" : "") + '" data-action="like-post" data-post-id="' + escapeHtml(post.id) + '">♥ ' + likeCount("post", post.id) + ' likes</button>' +
+      '<button class="action" data-action="reply" data-post-id="' + escapeHtml(post.id) + '">评论 ' + replies.length + '</button>' +
+      '<button class="toggle" data-index="' + index + '">' + (replies.length ? (expanded ? "Hide replies" : "Show replies") : "No replies") + '</button>' +
+    '</div>' +
+    (replies.length ? '<div class="replies"' + (expanded ? "" : " hidden") + '>' + replies.map(renderReply).join("") + '</div>' : "") +
+    '</article>';
+}
+
+function render() {
+  let posts = COMMUNITY.posts.map((post, index) => ({ post, index }));
+  posts.sort((a, b) => new Date(b.post.createdAt) - new Date(a.post.createdAt));
+  const keyword = (searchInput.value || "").trim().toLowerCase();
+  posts = posts.filter(({ post }) => {
+    if (currentFilter === "mine" && post.author !== USER) return false;
+    if (currentFilter === "liked" && !likedByMe("post", post.id)) return false;
+    if (!keyword) return true;
+    return [post.title, post.author, post.content].join(" ").toLowerCase().indexOf(keyword) >= 0;
+  });
+  postsRoot.innerHTML = posts.length
+    ? posts.map(({ post, index }) => renderPost(post, index)).join("")
+    : '<div class="empty">没有匹配的帖子。</div>';
+
+  const totalReplies = COMMUNITY.posts.reduce((sum, p) => sum + (p.replies || []).length, 0);
+  const totalLikes = COMMUNITY.posts.reduce((sum, p) =>
+    sum + likeCount("post", p.id) + (p.replies || []).reduce((s, r) => s + likeCount("reply", r.id), 0), 0);
+  document.getElementById("stats").innerHTML = [
+    ["Posts", COMMUNITY.posts.length], ["Replies", totalReplies], ["Likes", totalLikes]
+  ].map(([label, value]) => '<div class="stat"><b>' + value + '</b><span>' + label + '</span></div>').join("");
+}
+
+const modal = document.getElementById("modal");
+const titleInput = document.getElementById("titleInput");
+const editor = document.getElementById("editor");
+const preview = document.getElementById("preview");
+let modalMode = "post";
+let modalPostId = "";
+let pendingAttachment = null;
+const farFileInput = document.getElementById("farFileInput");
+const farChip = document.getElementById("farChip");
+
+function clearAttachment() {
+  pendingAttachment = null;
+  farFileInput.value = "";
+  farChip.hidden = true;
+  farChip.textContent = "";
+}
+
+farFileInput.addEventListener("change", () => {
+  const file = farFileInput.files && farFileInput.files[0];
+  if (!file) { clearAttachment(); return; }
+  if (file.size > 900000) { toast("附件过大（上限约 900 KB）", true); clearAttachment(); return; }
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const text = String(reader.result || "");
+      const doc = JSON.parse(text);
+      if (doc.format !== "FeiSharpArchive") throw new Error("不是有效的 .far 归档");
+      pendingAttachment = {
+        name: file.name,
+        size: text.length,
+        fileCount: doc.fileCount || 0,
+        archiveName: doc.name || file.name,
+        createdAt: new Date().toISOString(),
+        far: text
+      };
+      farChip.textContent = "已附加 " + file.name;
+      farChip.hidden = false;
+    } catch (e) {
+      toast("无法读取 .far: " + e.message, true);
+      clearAttachment();
+    }
+  };
+  reader.readAsText(file);
+});
+
+function openEditor(mode, postId) {
+  modalMode = mode;
+  modalPostId = postId || "";
+  titleInput.style.display = mode === "post" ? "" : "none";
+  document.getElementById("farFileInput").parentElement.style.display = mode === "post" ? "" : "none";
+  titleInput.value = "";
+  editor.value = "";
+  clearAttachment();
+  preview.innerHTML = renderMarkdown("");
+  document.getElementById("modalTitle").textContent = mode === "post" ? "发布帖子" : "发表评论";
+  document.getElementById("submitModal").textContent = mode === "post" ? "发布" : "评论";
+  modal.hidden = false;
+  editor.focus();
+}
+function closeEditor() { modal.hidden = true; }
+
+document.getElementById("newPostBtn").addEventListener("click", () => openEditor("post"));
+document.getElementById("closeModal").addEventListener("click", closeEditor);
+document.getElementById("cancelModal").addEventListener("click", closeEditor);
+editor.addEventListener("input", () => { preview.innerHTML = renderMarkdown(editor.value); });
+
+document.getElementById("submitModal").addEventListener("click", () => {
+  const content = editor.value.trim();
+  if (!content) { toast("内容不能为空", true); return; }
+  if (modalMode === "post") {
+    const title = titleInput.value.trim();
+    if (!title) { toast("标题不能为空", true); return; }
+    const post = { id: newId(), author: USER, title, content, createdAt: new Date().toISOString(), replies: [] };
+    if (pendingAttachment) post.attachment = pendingAttachment;
+    closeEditor();
+    searchInput.value = "";
+    setFilter("all");
+    act(() => { COMMUNITY.posts.push(post); }, "帖子已发布");
+  } else {
+    const post = COMMUNITY.posts.find(p => p.id === modalPostId);
+    if (!post) { toast("帖子不存在", true); return; }
+    const reply = { id: newId(), author: USER, content, createdAt: new Date().toISOString() };
+    closeEditor();
+    expandedPosts.add(modalPostId);
+    act(() => { post.replies = post.replies || []; post.replies.push(reply); }, "评论已发表");
+  }
+});
+
+postsRoot.addEventListener("click", event => {
+  const toggle = event.target.closest(".toggle");
+  if (toggle) {
+    const article = toggle.closest(".post");
+    if (!article) return;
+    const id = article.dataset.postId;
+    if (expandedPosts.has(id)) expandedPosts.delete(id); else expandedPosts.add(id);
+    render();
+    return;
+  }
+  const farBtn = event.target.closest(".far-btn");
+  if (farBtn) {
+    const key = farBtn.dataset.farKey;
+    if (farBtn.dataset.action === "view-far") FarViewer.openByKey(key);
+    else if (farBtn.dataset.action === "download-far") FarViewer.downloadByKey(key);
+    return;
+  }
+  const action = event.target.closest(".action");
+  if (!action) return;
+  const kind = action.dataset.action;
+  if (kind === "like-post") {
+    const id = action.dataset.postId;
+    act(() => { toggleLikeLocal("post", id); }, "已更新点赞");
+  } else if (kind === "like-reply") {
+    const id = action.dataset.replyId;
+    act(() => { toggleLikeLocal("reply", id); }, "已更新点赞");
+  } else if (kind === "reply") {
+    openEditor("reply", action.dataset.postId);
+  }
+});
+
+searchInput.addEventListener("input", render);
+document.querySelectorAll(".tab").forEach(tab => {
+  tab.addEventListener("click", () => {
+    setFilter(tab.dataset.filter);
+    render();
+  });
+});
+
+document.getElementById("subtitle").textContent = "Signed in as " + USER;
+document.getElementById("generated").textContent = "快照生成于 " + formatDate(DATA.generatedAt) + " · 支持在线点赞、评论和发帖";
+render();
+loadFromGist().catch(error => toast("加载 Gist 失败: " + error.message, true));
+</script>
+</body>
+</html>

@@ -125,7 +125,7 @@ namespace FeiSharpTerminal3._1.ExceptionThrow
 
                 case "SyntaxError":
                     suggestions.Add("Verify the syntax structure (missing parentheses, brackets, or operators?)");
-                    suggestions.Add("Check if all statements end with semicolon ';'");
+                    suggestions.Add("Check the surrounding delimiters and statement structure");
                     break;
 
                 case "SemanticError":
@@ -245,6 +245,7 @@ namespace FeiSharpTerminal3._1.ExceptionThrow
                 "FS2005" => "声明错误",
                 "FS2006" => "控制流错误",
                 "FS2007" => "赋值错误",
+                "FS2008" => "代码块未闭合",
                 "FS3004" => "未定义符号",
                 "FS3005" => "参数无效",
                 "FS3006" => "类型不匹配",

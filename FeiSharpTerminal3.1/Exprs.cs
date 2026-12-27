@@ -42,6 +42,11 @@ namespace FeiSharpStudio
         public object Value { get; set; }
         public ValueExpr(object value) { Value = value; }
     }
+    public class AwaitExpr : Expr
+    {
+        public Expr Operand { get; }
+        public AwaitExpr(Expr operand) { Operand = operand; }
+    }
     public class LambdaExpr : Expr
     {
         public IReadOnlyList<string> Parameters { get; }

@@ -70,6 +70,8 @@ namespace FeiSharpTerminal3._1
                 ["abstract"] = new Token(TokenTypes.Keyword, "abstract"),
                 ["invoke"] = new Token(TokenTypes.Keyword, "invoke"),
                 ["function"] = new Token(TokenTypes.Keyword, "function"),
+                ["async"] = new Token(TokenTypes.Keyword, "async"),
+                ["await"] = new Token(TokenTypes.Keyword, "await"),
                 ["read"] = new Token(TokenTypes.Keyword, "read"),
                 ["import"] = new Token(TokenTypes.Keyword, "import"),
                 ["namespace"] = new Token(TokenTypes.Keyword, "namespace"),

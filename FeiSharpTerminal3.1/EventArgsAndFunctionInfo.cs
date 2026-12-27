@@ -19,6 +19,7 @@ namespace FeiSharpStudio
         public List<Token> FunctionBody { get; internal set; }
         public MethodVisibility Visibility { get; internal set; }
         public bool IsStatic { get; internal set; }
+        public bool IsAsync { get; internal set; }
         public bool IsClassMember { get; internal set; }
         public string? DeclaringClassName { get; internal set; }
         public string? Namespace { get; internal set; }
@@ -30,13 +31,15 @@ namespace FeiSharpStudio
             MethodVisibility visibility = MethodVisibility.Private,
             bool isStatic = false,
             bool isClassMember = false,
-            string? declaringClassName = null)
+            string? declaringClassName = null,
+            bool isAsync = false)
         {
             Name = name;
             Parameter = new(parameter);
             FunctionBody = functionBody;
             Visibility = visibility;
             IsStatic = isStatic;
+            IsAsync = isAsync;
             IsClassMember = isClassMember;
             DeclaringClassName = declaringClassName;
         }

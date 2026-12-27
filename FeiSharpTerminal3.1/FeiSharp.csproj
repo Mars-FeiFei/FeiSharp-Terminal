@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <Content Include="icon.ico" />
+    <Content Include="web\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- WinForms is used by FeiSharp.UI; avoid importing it globally because the
@@ -37,17 +38,22 @@
     <Compile Remove="BaseKeyword\**\*.cs" />
     <Compile Remove="MyPlugin\**\*.cs" />
     <Compile Remove="FeiFormStudio\**\*.cs" />
+    <Compile Remove="FeiSharp.Web\**\*.cs" />
     <EmbeddedResource Remove="VerificationHarness\**\*" />
     <None Remove="VerificationHarness\**\*" />
     <None Remove="FeiFormStudio\**\*" />
+    <None Remove="FeiSharp.Web\**\*" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
+    <PackageReference Include="ConsoleInk.Net" Version="0.1.7" />
     <PackageReference Include="HtmlAgilityPack" Version="1.11.54" />
     <PackageReference Include="Jint" Version="3.1.2" />
+    <PackageReference Include="Meziantou.Framework.Win32.CredentialManager" Version="1.7.8" />
     <PackageReference Include="Microsoft.Playwright" Version="1.52.0" />
     <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageReference Include="PublishAotCompressed" Version="1.0.5" />
     <PackageReference Include="Spectre.Console" Version="0.54.0" />
     <PackageReference Include="Spectre.Console.Cli" Version="0.53.1" />
@@ -69,6 +75,21 @@
       <Generator>ResXFileCodeGenerator</Generator>
       <LastGenOutput>Resources.Designer.cs</LastGenOutput>
     </EmbeddedResource>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="User_Privacy_Policy.txt">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="community.html">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="chat.html">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="far-viewer.js">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
 
 </Project>

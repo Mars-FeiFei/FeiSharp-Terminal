@@ -56,7 +56,7 @@ namespace FeiSharpStudio
     }
     [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Script engine uses reflection intentionally")]
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Script engine uses reflection intentionally")]
-    public class Parser
+    public class Parser : IUiEventHost
     {
         class CSharpType<T>
         {
@@ -130,12 +130,11 @@ namespace FeiSharpStudio
         private string? _currentExecutionClassName;
         private string? _currentFunctionName;
         private string? _currentNamespace;
-        // Lambda parameters are only available when the lambda is invoked.  Keep
-        // their names while parsing the body so they become VarExpr nodes instead
-        // of being resolved as ordinary globals during lambda creation.
         private HashSet<string>? _lambdaParametersBeingParsed;
         private HashSet<string> _usingNamespaces = new(StringComparer.OrdinalIgnoreCase);
         private object? _lastItValue;
+        private AutomaticMemoryManager _memoryManager = new();
+        private readonly Dictionary<(object Target, string EventName, object HandlerKey), Delegate> _clrEventHandlers = new();
         private Dictionary<string, VariableInfo> _variableInfos = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, object> _variables = new();
         public Dictionary<string, FunctionInfo> _functions = new();
@@ -171,8 +170,6 @@ namespace FeiSharpStudio
 ];
         public Parser(List<Token> tokens)
         {
-            StandardLibrary.UiFunctionInvoker = InvokeUiFunction;
-            StandardLibrary.UiMethodInvoker = InvokeUiMethod;
             _tokens = tokens;
             _current = 0;
             _variables.NewAdd("true", true);
@@ -192,10 +189,18 @@ namespace FeiSharpStudio
             _variables.NewAdd("_", new FeiSharpSpecialValue("Dircards"));
         }
 
+        public Func<IReadOnlyList<object?>, object?> BindUiFunction(string handlerName)
+            => args => InvokeUiFunction(handlerName, args);
+
+        public Func<IReadOnlyList<object?>, object?>? BindUiMethod(object target, string methodName)
+            => target is ClassInstance instance && instance.Functions.ContainsKey(methodName)
+                ? args => InvokeUiMethod(target, methodName, args)
+                : null;
+
         private object? InvokeUiFunction(string name, IReadOnlyList<object?> args)
         {
             if (!TryResolveFunctionName(name, out var resolvedName, out var function))
-                throw new InvalidOperationException($"Undefined FeiSharp UI event function: {name}.");
+                throw new Exception(_tokens, _current, $"Undefined function: {name}", FeiSharpErrorCodes.UndefinedSymbol);
             RunFunction(resolvedName, function, null, args.Select(value => value ?? new object()).ToList());
             return GetFunctionReturnValueOrDefault(resolvedName);
         }
@@ -333,6 +338,14 @@ namespace FeiSharpStudio
                     }
                     else if (TryParseModifiedDeclaration())
                     {
+                    }
+                    else if (MatchKeyword(TokenKeywords._async))
+                    {
+                        if (!MatchKeyword(TokenKeywords.func))
+                        {
+                            throw new Exception(_tokens, _current, "'async' must be followed by 'function'.", "FS2003");
+                        }
+                        ParseFunctionStatement(isAsync: true);
                     }
                     else if (MatchKeyword(TokenKeywords.func))
                     {
@@ -607,6 +620,7 @@ namespace FeiSharpStudio
                     {
                         Environment.Exit(_n);
                     }
+                    _memoryManager.OnStatementCompleted();
                 } while (!IsAtEnd());
             }
             catch (OperationCanceledException)
@@ -680,13 +694,13 @@ namespace FeiSharpStudio
 
         private void ParseMusicDownload()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Excepted '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string name = EvaluateExpression(ParseExpression())?.ToString()
                 ?? throw new Exception(_tokens, _current, "Music name cannot be null", "FS3002");
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Excepted ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             string path = EvaluateExpression(ParseExpression())?.ToString()
                 ?? throw new Exception(_tokens, _current, "Download path cannot be null", "FS3002");
-            if (!MatchPunctuation(")")) throw new Exception(_tokens, _current, "Expected ')'", "FS2003");
+            if (!MatchPunctuation(")")) throw new Exception(_tokens, _current, "Expected ')'", FeiSharpErrorCodes.MissingDelimiter);
             ConsumeOptionalSemicolon();
             player ??= new MusicPlayer("online");
             player.SwitchToOnlineMode();
@@ -706,7 +720,7 @@ namespace FeiSharpStudio
         }
         private void ParseMusicPlay()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Excepted '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string name = EvaluateExpression(ParseExpression())?.ToString()
                 ?? throw new Exception(_tokens, _current, "Music name/path cannot be null", "FS3002");
             string mode = "online";
@@ -715,7 +729,7 @@ namespace FeiSharpStudio
                 mode = EvaluateExpression(ParseExpression())?.ToString()
                     ?? throw new Exception(_tokens, _current, "Music mode cannot be null", "FS3002");
             }
-            if (!MatchPunctuation(")")) throw new Exception(_tokens, _current, "Expected ')'", "FS2003");
+            if (!MatchPunctuation(")")) throw new Exception(_tokens, _current, "Expected ')'", FeiSharpErrorCodes.MissingDelimiter);
             ConsumeOptionalSemicolon();
             if (!mode.Equals("online", StringComparison.OrdinalIgnoreCase) && !mode.Equals("local", StringComparison.OrdinalIgnoreCase))
             {
@@ -731,9 +745,9 @@ namespace FeiSharpStudio
         }
         private void ParseUnPackageStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Excepted '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string pkgfile = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Excepted ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             string topath = EvaluateExpression(ParseExpression()).ToString();
             FilePkg.Unpack(pkgfile, topath);
             Advance();
@@ -742,7 +756,7 @@ namespace FeiSharpStudio
 
         private void ParsePackageStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Excepted '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             object[] strs = null;
             try
             {
@@ -752,9 +766,9 @@ namespace FeiSharpStudio
             {
                 throw new Exception(_tokens, _current, "Argument[0] type does not match, expected type: arr_base<string>", "FS3002");
             }
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Excepted ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             string topath = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Excepted ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             bool recursive = bool.Parse(EvaluateExpression(ParseExpression()).ToString());
             FilePkg.Pack(string.IsNullOrEmpty(Path.GetDirectoryName(strs[0].ToString())) ? Directory.GetCurrentDirectory() : Path.GetDirectoryName(strs[0].ToString()), strs.Select(i => i.ToString()).ToArray() , topath, recursive);
             Advance();
@@ -763,7 +777,7 @@ namespace FeiSharpStudio
 
         private void ParseBreakPointStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Excepted '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             while (Peek().Value != ")" && Peek().Type != TokenTypes.Punctuation)
             {
                 if (Peek().Value == "," && Peek().Type == TokenTypes.Punctuation)
@@ -773,7 +787,7 @@ namespace FeiSharpStudio
                 }
                 string key = Peek().Value;
                 Advance();
-                if (!MatchPunctuation(":")) throw new Exception(_tokens, _current, "Excepted ':'", "FS2003");
+                if (!MatchPunctuation(":")) throw new Exception(_tokens, _current, "Expected ':'", FeiSharpErrorCodes.MissingDelimiter);
                 object thing = EvaluateExpression(ParseExpression());
                 if (key == "condition")
                 {
@@ -1032,7 +1046,7 @@ namespace FeiSharpStudio
         ];
         private void ParsePause()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             Console.WriteLine("Program pause...(Press any key to exit)");
             Console.ReadKey(true);
             Advance();
@@ -1040,7 +1054,7 @@ namespace FeiSharpStudio
         }
         private void ParseAppQuit()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             int a = int.Parse(EvaluateExpression(ParseExpression()).ToString());
             _isQuit = true;
             _n = a;
@@ -1053,16 +1067,16 @@ namespace FeiSharpStudio
         [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields, typeof(string))]
         private object ParseClassInvoke()
         {
-            if (!MatchPunctuation(":")) throw new Exception(_tokens, _current, "Expected ':'", "FS2003");
+            if (!MatchPunctuation(":")) throw new Exception(_tokens, _current, "Expected ':'", FeiSharpErrorCodes.MissingDelimiter);
             var className = Peek().Value;
             Advance();
             if (Peek().Value != "in") throw new Exception(_tokens, _current, "Expected 'in'", "FS2003");
             Advance();
             string space = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(".")) throw new Exception(_tokens, _current, "Expected '.'", "FS2003");
+            if (!MatchPunctuation(".")) throw new Exception(_tokens, _current, "Expected '.'", FeiSharpErrorCodes.MissingDelimiter);
             var functionName = Peek().Value;
             Advance();
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             List<object> args = new List<object>();
             while (Peek().Value != ")")
             {
@@ -1113,16 +1127,16 @@ namespace FeiSharpStudio
         [DynamicDependency(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields, typeof(object))]
         private object ParseObjectInvoke()
         {
-            if (!MatchPunctuation(":")) throw new Exception(_tokens, _current, "Expected ':'", "FS2003");
+            if (!MatchPunctuation(":")) throw new Exception(_tokens, _current, "Expected ':'", FeiSharpErrorCodes.MissingDelimiter);
             var varName = Peek().Value;
             Advance();
             if (Peek().Value != "in") throw new Exception(_tokens, _current, "Expected 'in'", "FS2003");
             Advance();
             string space = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(".")) throw new Exception(_tokens, _current, "Expected '.'", "FS2003");
+            if (!MatchPunctuation(".")) throw new Exception(_tokens, _current, "Expected '.'", FeiSharpErrorCodes.MissingDelimiter);
             var functionName = Peek().Value;
             Advance();
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             List<object> args = new List<object>();
             while (Peek().Value != ")")
             {
@@ -1173,7 +1187,7 @@ namespace FeiSharpStudio
         }
         private void ParseGetCurrentFilePath()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string varName = EvaluateExpression(ParseExpression()).ToString();
             _variables.NewAdd(varName, Program._applicationPath);
             Advance();
@@ -1181,7 +1195,7 @@ namespace FeiSharpStudio
         }
         private void ParseGetCurrentFolderPath()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string varName = EvaluateExpression(ParseExpression()).ToString();
             _variables.NewAdd(varName, Path.GetDirectoryName(Program._applicationPath));
             Advance();
@@ -1189,9 +1203,9 @@ namespace FeiSharpStudio
         }
         private void ParseMapPath()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string varName = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             string targetValue = EvaluateExpression(ParseExpression()).ToString();
             _variables.NewAdd(varName, Program.MapPath(targetValue, Program._applicationPath));
             Advance();
@@ -1215,14 +1229,14 @@ namespace FeiSharpStudio
                         string objects2 = EvaluateExpression(ParseExpression()).ToString();
                         if (objects2 == "writeText")
                         {
-                            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+                            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
                             string text = Peek().Value;
                             Console.Error.Write(text);
                             Advance();
                         }
                         else if (objects2 == "writeLine")
                         {
-                            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+                            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
                             Advance();
                             string text = EvaluateExpression(ParseExpression()).ToString();
                             Console.Error.WriteLine(text);
@@ -1236,14 +1250,14 @@ namespace FeiSharpStudio
                         string objects2 = Peek().Value;
                         if (objects2 == "writeText")
                         {
-                            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+                            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
                             string text = EvaluateExpression(ParseExpression()).ToString();
                             Console.Write(text);
                             Advance();
                         }
                         else if (objects2 == "writeLine")
                         {
-                            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+                            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
                             string text = EvaluateExpression(ParseExpression()).ToString();
                             Console.WriteLine(text);
                             Advance();
@@ -1257,13 +1271,13 @@ namespace FeiSharpStudio
                     string objects1 = Peek().Value;
                     if (objects1 == "collect")
                     {
-                        if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+                        if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
                         GC.Collect();
                         Advance();
                     }
                     else if (objects1 == "showMemoryTotalValue")
                     {
-                        if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+                        if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
                         string varname = EvaluateExpression(ParseExpression()).ToString();
                         _variables.NewAdd(varname, GC.GetTotalMemory(false));
                         Advance();
@@ -1276,7 +1290,7 @@ namespace FeiSharpStudio
                     string objects1 = Peek().Value;
                     if (objects1 == "typeof")
                     {
-                        if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+                        if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
                         Advance();
                         string type = Peek().Value;
                         string res = "";
@@ -1286,7 +1300,7 @@ namespace FeiSharpStudio
                                 $"FeiSharpAssembly_{GetCurrentAssemblyName()}, Version 1.0.0.0, InvariantCulture, type: {type}, in ./std/{type}.f";
                         }
                         Advance();
-                        if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+                        if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
                         string varname = EvaluateExpression(ParseExpression()).ToString();
                         _variables.NewAdd(varname, res);
                     }
@@ -1304,7 +1318,7 @@ namespace FeiSharpStudio
         }
         private void Parseosinfo()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string strvarname = EvaluateExpression(ParseExpression()).ToString();
             _variables.NewAdd(strvarname, Environment.OSVersion.ToString());
             Advance();
@@ -1312,7 +1326,7 @@ namespace FeiSharpStudio
         }
         private void Parseeval()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string strvarname = EvaluateExpression(ParseExpression()).ToString();
             Run(strvarname);
             Advance();
@@ -1320,11 +1334,11 @@ namespace FeiSharpStudio
         }
         private void Parsesubstr()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string strvarname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             string varname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             int x = int.Parse(EvaluateExpression(ParseExpression()).ToString());
             _variables.NewAdd(varname, strvarname.Substring(x));
             Advance();
@@ -1332,11 +1346,11 @@ namespace FeiSharpStudio
         }
         private void Parsesqrt()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string varname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             double milimit = double.Parse(EvaluateExpression(ParseExpression()).ToString());
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             double malimit = double.Parse(EvaluateExpression(ParseExpression()).ToString());
             _variables.NewAdd(varname, Math.Pow(milimit, 1 / malimit));
             Advance();
@@ -1344,7 +1358,7 @@ namespace FeiSharpStudio
         }
         private void ParsePrintnlStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string varname = EvaluateExpression(ParseExpression()).ToString();
             Console.WriteLine(varname);
             Advance();
@@ -1352,9 +1366,9 @@ namespace FeiSharpStudio
         }
         private void Parsetimeformat()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string varname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             string format = EvaluateExpression(ParseExpression()).ToString();
             _variables.NewAdd(varname, DateTime.Now.ToString(format));
             Advance();
@@ -1362,11 +1376,11 @@ namespace FeiSharpStudio
         }
         private void Parsepow()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string varname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             double milimit = double.Parse(EvaluateExpression(ParseExpression()).ToString());
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             double malimit = double.Parse(EvaluateExpression(ParseExpression()).ToString());
             _variables.NewAdd(varname, Math.Pow(milimit, malimit));
             Advance();
@@ -1374,9 +1388,9 @@ namespace FeiSharpStudio
         }
         private void Parsesin()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string varname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             double milimit = double.Parse(EvaluateExpression(ParseExpression()).ToString());
             _variables.NewAdd(varname, Math.Sin(milimit));
             Advance();
@@ -1384,9 +1398,9 @@ namespace FeiSharpStudio
         }
         private void Parsecos()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string varname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             double milimit = double.Parse(EvaluateExpression(ParseExpression()).ToString());
             _variables.NewAdd(varname, Math.Cos(milimit));
             Advance();
@@ -1394,9 +1408,9 @@ namespace FeiSharpStudio
         }
         private void Parsetan()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string varname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             double milimit = double.Parse(EvaluateExpression(ParseExpression()).ToString());
             _variables.NewAdd(varname, Math.Tan(milimit));
             Advance();
@@ -1404,9 +1418,9 @@ namespace FeiSharpStudio
         }
         private void Parseasin()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string varname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             double milimit = double.Parse(EvaluateExpression(ParseExpression()).ToString());
             _variables.NewAdd(varname, Math.Asin(milimit));
             Advance();
@@ -1414,9 +1428,9 @@ namespace FeiSharpStudio
         }
         private void Parseacos()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string varname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             double milimit = double.Parse(EvaluateExpression(ParseExpression()).ToString());
             _variables.NewAdd(varname, Math.Acos(milimit));
             Advance();
@@ -1424,9 +1438,9 @@ namespace FeiSharpStudio
         }
         private void Parseatan()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string varname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             double milimit = double.Parse(EvaluateExpression(ParseExpression()).ToString());
             _variables.NewAdd(varname, Math.Atan(milimit));
             Advance();
@@ -1434,9 +1448,9 @@ namespace FeiSharpStudio
         }
         private void Parseabs()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string varname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             double milimit = double.Parse(EvaluateExpression(ParseExpression()).ToString());
             _variables.NewAdd(varname, Math.Abs(milimit));
             Advance();
@@ -1444,11 +1458,11 @@ namespace FeiSharpStudio
         }
         private void Parsefromindex()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string strvarname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             string varname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             double milimit = double.Parse(EvaluateExpression(ParseExpression()).ToString());
             _variables.NewAdd(varname, _variables[strvarname].ToString()[(int)milimit]);
             Advance();
@@ -1456,11 +1470,11 @@ namespace FeiSharpStudio
         }
         private void Parsegetindex()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string strvarname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             string varname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             char milimit = char.Parse(EvaluateExpression(ParseExpression()).ToString());
             _variables.NewAdd(varname, _variables[strvarname].ToString().IndexOf(milimit));
             Advance();
@@ -1468,7 +1482,7 @@ namespace FeiSharpStudio
         }
         private void Parsenow()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string strvarname = EvaluateExpression(ParseExpression()).ToString();
             _variables.NewAdd(strvarname, DateTime.Now.ToString());
             Advance();
@@ -1476,11 +1490,11 @@ namespace FeiSharpStudio
         }
         private void Parsereplace()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string strvarname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             string target = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             string replace = EvaluateExpression(ParseExpression()).ToString();
             _variables.NewAdd(strvarname, _variables[strvarname].ToString().Replace(target, replace));
             Advance();
@@ -1488,9 +1502,9 @@ namespace FeiSharpStudio
         }
         private void Parsestrlen()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string strvarname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             string target = EvaluateExpression(ParseExpression()).ToString();
             _variables.NewAdd(strvarname, target.Length);
             Advance();
@@ -1498,9 +1512,9 @@ namespace FeiSharpStudio
         }
         private void Parsedatalen()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string strvarname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             string target = EvaluateExpression(ParseExpression()).ToString();
             _variables.Add(strvarname, target.Split('{')[1].Split('}')[0].Split(',').Length);
             Advance();
@@ -1508,11 +1522,11 @@ namespace FeiSharpStudio
         }
         private void ParseRand()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string varname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             double milimit = double.Parse(EvaluateExpression(ParseExpression()).ToString());
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             double malimit = double.Parse(EvaluateExpression(ParseExpression()).ToString());
             if (milimit >= malimit)
             {
@@ -1531,7 +1545,7 @@ namespace FeiSharpStudio
         Dictionary<string, string> modals = new Dictionary<string, string>();
         private void ParsePrintMethod()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string text = EvaluateExpression(ParseExpression()).ToString();
             if (_functions.ContainsKey(text))
             {
@@ -1554,12 +1568,12 @@ namespace FeiSharpStudio
         }
         private void ParseReplaceData()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string name = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             object value = EvaluateExpression(ParseExpression());
             var vari = _variables[name].ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             vari = vari.Replace(value.ToString() + ",", EvaluateExpression(ParseExpression()).ToString() + ",");
             _variables[name] = vari;
             Advance();
@@ -1567,10 +1581,10 @@ namespace FeiSharpStudio
         }
         private void ParseSetBase()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string name = EvaluateExpression(ParseExpression()).ToString();
             var nameinfo = _classInfos[name];
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             string namebase = EvaluateExpression(ParseExpression()).ToString();
             var namebaseinfo = _classInfos[namebase];
             foreach (var i in namebaseinfo._Vars)
@@ -1601,11 +1615,11 @@ namespace FeiSharpStudio
         }
         private void ParseSetClassVar()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string classname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Excepted ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             string varname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Excepted ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             object value = EvaluateExpression(ParseExpression());
             _classInfos[classname]._Vars[varname] = value;
             Advance();
@@ -1613,9 +1627,9 @@ namespace FeiSharpStudio
         }
         private void ParseInstance()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string name = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             string t = EvaluateExpression(ParseExpression()).ToString();
             if (t == "system.string")
             {
@@ -1648,9 +1662,9 @@ namespace FeiSharpStudio
             {
                 throw new Exception(_tokens, _current, "User do not agree this application.", "FS2003");
             }
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string name = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             string path = EvaluateExpression(ParseExpression()).ToString();
             File.WriteAllText(path, _variables[name].ToString());
             Advance();
@@ -1668,7 +1682,7 @@ namespace FeiSharpStudio
             {
                 throw new Exception(_tokens, _current, "User do not agree this application.", "FS2003");
             }
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string path = EvaluateExpression(ParseExpression()).ToString();
             if (Advance().Value != "to") throw new Exception(_tokens, _current, "Expected 'to' keyword", "FS2003");
             string name = EvaluateExpression(ParseExpression()).ToString();
@@ -1678,11 +1692,11 @@ namespace FeiSharpStudio
         }
         private void ParseGetData()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string name = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             string varname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             int index = int.Parse(EvaluateExpression(ParseExpression()).ToString());
             var datas = _variables[name].ToString().Split('{')[1].Split("}")[0].Split(',');
             for (int i1 = 0; i1 < datas.Length; i1++)
@@ -1697,7 +1711,7 @@ namespace FeiSharpStudio
         }
         private void ParseCreateDataStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string name = EvaluateExpression(ParseExpression()).ToString();
             _variables.NewAdd(name, "{}");
             Advance();
@@ -1705,9 +1719,9 @@ namespace FeiSharpStudio
         }
         private void ParseAddDataStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string name = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             object value = EvaluateExpression(ParseExpression());
             var vari = _variables[name].ToString();
             vari = vari.Insert(vari.Length - 1, value.ToString() + ",");
@@ -1717,9 +1731,9 @@ namespace FeiSharpStudio
         }
         private void ParseDelDataStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string name = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             object value = EvaluateExpression(ParseExpression());
             var vari = _variables[name].ToString();
             vari = vari.Replace(value.ToString() + ",", "");
@@ -1729,9 +1743,9 @@ namespace FeiSharpStudio
         }
         private void ParseAstextboxStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string varname = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             string endValue = EvaluateExpression(ParseExpression()).ToString();
             string alltext = "";
             string readlinetxt = "";
@@ -1747,9 +1761,9 @@ namespace FeiSharpStudio
         }
         private void ParseCStRStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             object convertItem = EvaluateExpression(ParseExpression());
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             string varname = EvaluateExpression(ParseExpression()).ToString();
             _variables.NewAdd(varname, convertItem.ToString());
             Advance();
@@ -1757,9 +1771,9 @@ namespace FeiSharpStudio
         }
         private void ParseCTypeStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             object convertItem = EvaluateExpression(ParseExpression());
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             string type = "string";
             type = EvaluateExpression(ParseExpression()).ToString();
             Type typeT = null;
@@ -1776,7 +1790,7 @@ namespace FeiSharpStudio
                 typeT = typeof(bool);
             }
             object convertedItem = Convert.ChangeType(convertItem, typeT);
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             string varname = EvaluateExpression(ParseExpression()).ToString();
             if (convertedItem is double)
             {
@@ -1795,7 +1809,7 @@ namespace FeiSharpStudio
         }
         private void ParseReadLineStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string name = EvaluateExpression(ParseExpression()).ToString();
             if (name == "_")
             {
@@ -1810,7 +1824,7 @@ namespace FeiSharpStudio
         }
         private void ParseReadKeyStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string name = EvaluateExpression(ParseExpression()).ToString();
             if (name == "_")
             {
@@ -1881,7 +1895,7 @@ namespace FeiSharpStudio
         }
         private void ParseAnnotationStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string context = EvaluateExpression(ParseExpression()).ToString();
             Debug.WriteLine("code annotation:" + context);
             Advance();
@@ -1912,6 +1926,7 @@ namespace FeiSharpStudio
                 OutputEvent = OutputEvent,
                 _variables = _variables,
                 _variableInfos = _variableInfos,
+                _memoryManager = _memoryManager,
                 _functions = _functions,
                 _classInfos = _classInfos,
                 _results = _results,
@@ -1975,7 +1990,7 @@ namespace FeiSharpStudio
             {
                 if (!MatchMemberName(out string segment))
                 {
-                    throw new Exception(_tokens, _current, "Expected name after '.'", "FS2003");
+                    throw new Exception(_tokens, _current, "Expected name after '.'", FeiSharpErrorCodes.MissingDelimiter);
                 }
                 segments.Add(segment);
             }
@@ -2080,7 +2095,7 @@ namespace FeiSharpStudio
                     throw new Exception(_tokens, _current, "User do not agree this application.", "FS2003");
                 }
                 CheckCancellation();
-                if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+                if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
                 string varname = EvaluateExpression(ParseExpression()).ToString();
                 if (!MatchKeyword("to")) throw new Exception(_tokens, _current, "Expected 'to' keyword", "FS2003");
                 string path = EvaluateExpression(ParseExpression()).ToString();
@@ -2284,15 +2299,15 @@ namespace FeiSharpStudio
         internal Dictionary<string, ClassInfo> _classInfos = new Dictionary<string, ClassInfo>();
         private void ParseInvokeStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string uuid = EvaluateExpression(ParseExpression()).ToString();
             if (uuid == UUIDData.AndUUID)
             {
-                if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+                if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
                 string varname = EvaluateExpression(ParseExpression()).ToString();
-                if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+                if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
                 bool bool1 = bool.Parse(EvaluateExpression(ParseExpression()).ToString());
-                if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+                if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
                 bool bool2 = bool.Parse(EvaluateExpression(ParseExpression()).ToString());
                 try
                 {
@@ -2307,11 +2322,11 @@ namespace FeiSharpStudio
             }
             else if (uuid == UUIDData.OrUUID)
             {
-                if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+                if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
                 string varname = EvaluateExpression(ParseExpression()).ToString();
-                if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+                if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
                 bool bool1 = bool.Parse(EvaluateExpression(ParseExpression()).ToString());
-                if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+                if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
                 bool bool2 = bool.Parse(EvaluateExpression(ParseExpression()).ToString());
                 try
                 {
@@ -2326,9 +2341,9 @@ namespace FeiSharpStudio
             }
             else if (uuid == UUIDData.NotUUID)
             {
-                if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+                if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
                 string varname = EvaluateExpression(ParseExpression()).ToString();
-                if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+                if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
                 bool bool1 = bool.Parse(EvaluateExpression(ParseExpression()).ToString());
                 try
                 {
@@ -2356,7 +2371,7 @@ namespace FeiSharpStudio
             }
             if (isjsonassembly)
             {
-                if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+                if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
                 string a = File.ReadAllText(EvaluateExpression(ParseExpression()).ToString());
                 Console.WriteLine(a);
                 Advance();
@@ -2372,7 +2387,7 @@ namespace FeiSharpStudio
             CheckCancellation();
             if (isnetassembly)
             {
-                if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+                if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
                 string url = EvaluateExpression(ParseExpression()).ToString();
                 CheckCancellation();
                 string content = "";
@@ -2404,7 +2419,7 @@ namespace FeiSharpStudio
                     }
                 }
                 CheckCancellation();
-                if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+                if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
                 string a = EvaluateExpression(ParseExpression()).ToString();
                 try
                 {
@@ -2426,7 +2441,7 @@ namespace FeiSharpStudio
         {
             if (string.IsNullOrWhiteSpace(funcName))
             {
-                throw new Exception(_tokens, _current, "return can only be used inside a function or constructor.", "FS2003");
+                throw new Exception(_tokens, _current, "return can only be used inside a function or constructor.", FeiSharpErrorCodes.InvalidControlFlow);
             }
             if (CheckPunctuation(";") || CheckPunctuation("}"))
             {
@@ -2464,6 +2479,7 @@ namespace FeiSharpStudio
             if (Peek().Value.EndsWith("_readonly")) throw new Exception(_tokens, _current, "Cannot set or cover a const", FeiSharpErrorCodes.ReadonlyViolation);
             MethodVisibility? explicitVisibility = null;
             bool isStatic = false;
+            bool isAsync = false;
             while (Check(TokenTypes.Keyword) && IsDeclarationModifier(Peek().Value))
             {
                 string modifier = Advance().Value;
@@ -2483,12 +2499,16 @@ namespace FeiSharpStudio
                 {
                     isStatic = true;
                 }
+                else if (modifier.Equals(TokenKeywords._async, StringComparison.OrdinalIgnoreCase))
+                {
+                    isAsync = true;
+                }
             }
 
             if (MatchKeyword(TokenKeywords.func))
             {
                 ValidateFunctionModifiers(explicitVisibility, isStatic);
-                ParseFunctionStatement(explicitVisibility, isStatic);
+                ParseFunctionStatement(explicitVisibility, isStatic, isAsync);
                 return true;
             }
 
@@ -2524,6 +2544,7 @@ namespace FeiSharpStudio
                 || value.Equals(TokenKeywords._protected, StringComparison.OrdinalIgnoreCase)
                 || value.Equals(TokenKeywords._public, StringComparison.OrdinalIgnoreCase)
                 || value.Equals(TokenKeywords._static, StringComparison.OrdinalIgnoreCase)
+                || value.Equals(TokenKeywords._async, StringComparison.OrdinalIgnoreCase)
                 || value.Equals(TokenKeywords._abstract, StringComparison.OrdinalIgnoreCase);
         }
         private MethodVisibility MergeVisibilityModifier(MethodVisibility? currentVisibility, MethodVisibility nextVisibility)
@@ -2580,12 +2601,12 @@ namespace FeiSharpStudio
             {
                 throw new Exception(_tokens, _current, "Expected 'catch' after try block", "FS2003");
             }
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             if (!MatchToken(TokenTypes.Identifier, out string typeVar))
             {
                 throw new Exception(_tokens, _current, "Expected error type variable name", "FS2003");
             }
-            if (!MatchPunctuation(")")) throw new Exception(_tokens, _current, "Expected ')'", "FS2003");
+            if (!MatchPunctuation(")")) throw new Exception(_tokens, _current, "Expected ')'", FeiSharpErrorCodes.MissingDelimiter);
             List<Token> catchTokens = ParseScopedTokens("{", "}", "catch");
             try
             {
@@ -2614,7 +2635,7 @@ namespace FeiSharpStudio
         private void ParseForEachStatement()
         {
             if (!MatchPunctuation("("))
-                throw new Exception(_tokens, _current, "Expected '(' after 'foreach'", "FS2003");
+                throw new Exception(_tokens, _current, "Expected '(' after 'foreach'", FeiSharpErrorCodes.MissingDelimiter);
             if (!MatchKeyword(TokenKeywords._var))
                 throw new Exception(_tokens, _current, "Expected 'var' in foreach", "FS2003");
             if (!MatchToken(TokenTypes.Identifier, out string itemName))
@@ -2623,7 +2644,7 @@ namespace FeiSharpStudio
                 throw new Exception(_tokens, _current, "Expected 'in' keyword", "FS2003");
             object iterable = EvaluateExpression(ParseExpression());
             if (!MatchPunctuation(")"))
-                throw new Exception(_tokens, _current, "Expected ')' after foreach header", "FS2003");
+                throw new Exception(_tokens, _current, "Expected ')' after foreach header", FeiSharpErrorCodes.MissingDelimiter);
             List<Token> bodyTokens = ParseControlBodyTokens("foreach");
             bool hadPrevious = _variables.ContainsKey(itemName);
             object? previousValue = hadPrevious ? _variables[itemName] : null;
@@ -3047,13 +3068,13 @@ namespace FeiSharpStudio
                 throw new Exception(_tokens, _current, "Expected 'while' after do block", "FS2003");
 
             if (!MatchPunctuation("("))
-                throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+                throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
 
             int conditionStart = _current;
             Expr conditionExpr = ParseExpression();
 
             if (!MatchPunctuation(")"))
-                throw new Exception(_tokens, _current, "Expected ')'", "FS2003");
+                throw new Exception(_tokens, _current, "Expected ')'", FeiSharpErrorCodes.MissingDelimiter);
 
             int loopCount = 0;
             bool condition;
@@ -3070,7 +3091,7 @@ namespace FeiSharpStudio
                 conditionExpr = ParseExpression();
                 condition = bool.Parse(EvaluateExpression(conditionExpr).ToString());
                 if (!MatchPunctuation(")"))
-                    throw new Exception(_tokens, _current, "Expected ')'", "FS2003");
+                    throw new Exception(_tokens, _current, "Expected ')'", FeiSharpErrorCodes.MissingDelimiter);
 
             } while (condition);
         }
@@ -3086,18 +3107,18 @@ namespace FeiSharpStudio
         {
             return _functions.ContainsKey(funcName);
         }
-        private void ParseFunctionStatement(MethodVisibility? explicitVisibility = null, bool isStatic = false)
+        private void ParseFunctionStatement(MethodVisibility? explicitVisibility = null, bool isStatic = false, bool isAsync = false)
         {
             FunctionInfo functionInfo;
             if (!MatchMemberName(out string name))
             {
-                throw new Exception(_tokens, _current, "Expected function name", "FS2003");
+                throw new Exception(_tokens, _current, "Expected function name", FeiSharpErrorCodes.InvalidDeclaration);
             }
             ParseGenericParameterDeclaration();
             List<string> parameters = [];
             if (!MatchPunctuation("("))
             {
-                throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+                throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             }
             while (Peek().Value != ")")
             {
@@ -3116,7 +3137,7 @@ namespace FeiSharpStudio
             List<Token> tokens = ParseScopedTokens("{", "}", "function", "fbegin", "fend");
             MethodVisibility visibility = explicitVisibility ?? (_isParsingClassBody ? MethodVisibility.Private : MethodVisibility.Private);
             string functionName = _isParsingClassBody ? name : QualifyDeclaredName(name);
-            functionInfo = new(functionName, parameters, tokens, visibility, isStatic, _isParsingClassBody, _classDeclarationName);
+            functionInfo = new(functionName, parameters, tokens, visibility, isStatic, _isParsingClassBody, _classDeclarationName, isAsync);
             functionInfo.Namespace = _currentNamespace;
             functionInfo.UsingNamespaces = new HashSet<string>(_usingNamespaces, StringComparer.OrdinalIgnoreCase);
             _functions[functionName] = functionInfo;
@@ -3142,7 +3163,7 @@ namespace FeiSharpStudio
                 }
                 if (!MatchPunctuation(","))
                 {
-                    throw new Exception(_tokens, _current, "Expected ',' or '>' in generic parameter list", "FS2003");
+                    throw new Exception(_tokens, _current, "Expected ',' or '>' in generic parameter list", FeiSharpErrorCodes.MissingDelimiter);
                 }
             }
             throw new Exception(_tokens, _current, "Expected '>' after generic parameter list", "FS2003");
@@ -3166,7 +3187,7 @@ namespace FeiSharpStudio
                 }
                 if (!MatchPunctuation(","))
                 {
-                    throw new Exception(_tokens, _current, "Expected ',' or '>' in generic argument list", "FS2003");
+                    throw new Exception(_tokens, _current, "Expected ',' or '>' in generic argument list", FeiSharpErrorCodes.MissingDelimiter);
                 }
             }
             throw new Exception(_tokens, _current, "Expected '>' after generic argument list", "FS2003");
@@ -3174,13 +3195,13 @@ namespace FeiSharpStudio
         private void ParseWhileStatement()
         {
             if (!MatchPunctuation("("))
-                throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+                throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
 
             int conditionStart = _current;
             Expr conditionExpr = ParseExpression();
 
             if (!MatchPunctuation(")"))
-                throw new Exception(_tokens, _current, "Expected ')'", "FS2003");
+                throw new Exception(_tokens, _current, "Expected ')'", FeiSharpErrorCodes.MissingDelimiter);
 
             List<Token> bodyTokens = ParseControlBodyTokens("while");
             Action? bodyAction = TryCompileSimpleAssignment(bodyTokens);
@@ -3201,7 +3222,7 @@ namespace FeiSharpStudio
         private void ParseForStatement()
         {
             if (!MatchPunctuation("("))
-                throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+                throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
 
             int initializerStart = _current;
             int initializerEnd = FindClauseBoundary(";");
@@ -3219,7 +3240,7 @@ namespace FeiSharpStudio
             int iteratorEnd = FindClauseBoundary(")");
             _current = iteratorEnd;
             if (!MatchPunctuation(")"))
-                throw new Exception(_tokens, _current, "Expected ')' after for iterator", "FS2003");
+                throw new Exception(_tokens, _current, "Expected ')' after for iterator", FeiSharpErrorCodes.MissingDelimiter);
 
             List<Token> bodyTokens = ParseControlBodyTokens("for");
 
@@ -3324,10 +3345,10 @@ namespace FeiSharpStudio
         }
         private void ParseIfStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string b = EvaluateExpression(ParseExpression()).ToString();
             bool a = bool.Parse(b);
-            if (!MatchPunctuation(")")) throw new Exception(_tokens, _current, "Expected ')'", "FS2003");
+            if (!MatchPunctuation(")")) throw new Exception(_tokens, _current, "Expected ')'", FeiSharpErrorCodes.MissingDelimiter);
             List<Token> ifTokens = ParseControlBodyTokens("if");
             bool branchExecuted = false;
             if (a)
@@ -3340,10 +3361,10 @@ namespace FeiSharpStudio
             {
                 if (MatchKeyword(TokenKeywords._if))
                 {
-                    if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+                    if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
                     string elseIfResult = EvaluateExpression(ParseExpression()).ToString();
                     bool elseIfCondition = bool.Parse(elseIfResult);
-                    if (!MatchPunctuation(")")) throw new Exception(_tokens, _current, "Expected ')'", "FS2003");
+                    if (!MatchPunctuation(")")) throw new Exception(_tokens, _current, "Expected ')'", FeiSharpErrorCodes.MissingDelimiter);
                     List<Token> elseIfTokens = ParseControlBodyTokens("else if");
                     if (!branchExecuted && elseIfCondition)
                     {
@@ -3363,7 +3384,7 @@ namespace FeiSharpStudio
         }
         private void ParseHelperStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string a = EvaluateExpression(ParseExpression()).ToString();
             if (a.Equals("syntax", StringComparison.OrdinalIgnoreCase))
             {
@@ -3382,13 +3403,13 @@ namespace FeiSharpStudio
         }
         private void ParseABEStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string a = EvaluateExpression(ParseExpression()).ToString();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             double b = double.Parse(EvaluateExpression(ParseExpression()).ToString());
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             double c = double.Parse(EvaluateExpression(ParseExpression()).ToString());
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             double d = double.Parse(EvaluateExpression(ParseExpression()).ToString());
             Advance();
             Advance();
@@ -3417,7 +3438,7 @@ namespace FeiSharpStudio
         string name = "";
         private void ParseWatchStartStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             Stopwatch = Stopwatch.StartNew();
             name = EvaluateExpression(ParseExpression()).ToString();
             Advance();
@@ -3425,7 +3446,7 @@ namespace FeiSharpStudio
         }
         private void ParseWaitStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             int milliseconds = int.Parse(EvaluateExpression(ParseExpression()).ToString());
             Advance();
             Advance();
@@ -3462,7 +3483,7 @@ namespace FeiSharpStudio
         }
         private void ParseStartStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             Expr b = ParseExpression();
             string a = (string)EvaluateExpression(b);
 
@@ -3484,7 +3505,7 @@ namespace FeiSharpStudio
                 {
                     throw new Exception(_tokens, _current, "User do not agree this application.", "FS2003");
                 }
-                if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+                if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
                 Expr b = ParseExpression();
                 string a = (string)EvaluateExpression(b);
                 if (!MatchKeyword("to")) throw new Exception(_tokens, _current, "Expected 'to' keyword", "FS2003");
@@ -3502,7 +3523,7 @@ namespace FeiSharpStudio
         }
         private void ParseRunStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             Expr b = ParseExpression();
             string a = (string)EvaluateExpression(b);
             Console.Write("This application want to read your file, do you agree it?(y/n)");
@@ -3531,6 +3552,7 @@ namespace FeiSharpStudio
                 tokens.Add(token);
             } while (token.Type != TokenTypes.EndOfFile);
             Parser parser = new(tokens);
+            parser._memoryManager = _memoryManager;
             parser.player = this.player;
             parser._variableInfos = _variableInfos;
             parser._variables = _variables;
@@ -3573,10 +3595,7 @@ namespace FeiSharpStudio
         {
             List<Token> _tokens = new(tokens);
             Parser parser = new(_tokens);
-            // Nested parsers execute function bodies, but UI events must keep
-            // dispatching through the owning script scope, where globals live.
-            StandardLibrary.UiFunctionInvoker = InvokeUiFunction;
-            StandardLibrary.UiMethodInvoker = InvokeUiMethod;
+            parser._memoryManager = _memoryManager;
             parser.player = this.player;
             parser.OutputEvent = this.OutputEvent;
             parser._variableInfos = _variableInfos;
@@ -3624,8 +3643,7 @@ namespace FeiSharpStudio
         {
             List<Token> _tokens = new(tokens);
             Parser parser = new(_tokens);
-            StandardLibrary.UiFunctionInvoker = InvokeUiFunction;
-            StandardLibrary.UiMethodInvoker = InvokeUiMethod;
+            parser._memoryManager = _memoryManager;
             parser.player = this.player;
             parser.OutputEvent = this.OutputEvent;
             parser._variables = _vars;
@@ -3678,6 +3696,7 @@ namespace FeiSharpStudio
         {
             List<Token> _tokens = new(tokens);
             Parser parser = new(_tokens);
+            parser._memoryManager = _memoryManager;
             parser.player = this.player;
             parser.isRun = true;
             parser.OutputEvent = this.OutputEvent;
@@ -3726,9 +3745,6 @@ namespace FeiSharpStudio
         private void ExecuteNestedBlock(IEnumerable<Token> tokens, string funcName, Dictionary<string, object> vars, Dictionary<string, ClassInfo> classInfos)
         {
             List<Token> nestedTokens = tokens as List<Token> ?? new List<Token>(tokens);
-            StandardLibrary.UiFunctionInvoker = InvokeUiFunction;
-            StandardLibrary.UiMethodInvoker = InvokeUiMethod;
-
             // A loop used to construct and initialize an entire Parser for every
             // iteration. Execute the immutable body token stream in this parser
             // instead, while preserving the scope fields that a nested parser did
@@ -3840,6 +3856,7 @@ namespace FeiSharpStudio
                 tokens.Add(token);
             } while (token.Type != TokenTypes.EndOfFile);
             Parser parser = new(tokens);
+            parser._memoryManager = _memoryManager;
             parser.player = this.player;
             parser.OutputEvent = this.OutputEvent;
             parser.ShouldCancel = this.ShouldCancel;
@@ -3895,6 +3912,13 @@ namespace FeiSharpStudio
             }
             if (op is "+=" or "-=")
             {
+                if (target?.Kind == "runtime")
+                {
+                    var callback = ParseEventHandlerCallback(out object handlerKey);
+                    SubscribeRuntimeEvent(target.TargetObject!, target.MemberName!, callback, handlerKey, op == "+=");
+                    ConsumeOptionalSemicolon();
+                    return true;
+                }
                 object handler = ParseAssignmentValue(out _);
                 object? eventTarget = target?.Kind switch
                 {
@@ -3920,6 +3944,100 @@ namespace FeiSharpStudio
             ConsumeOptionalSemicolon();
             return true;
         }
+        private static bool HasRuntimeMember(object target, string memberName)
+        {
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase;
+            Type type = target.GetType();
+            return type.GetEvent(memberName, flags) != null
+                || type.GetProperty(memberName, flags) != null
+                || type.GetField(memberName, flags) != null;
+        }
+
+        private void SetRuntimeMember(object target, string memberName, object? value)
+        {
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase;
+            Type type = target.GetType();
+            PropertyInfo? property = type.GetProperty(memberName, flags);
+            if (property != null)
+            {
+                if (!property.CanWrite)
+                    throw new Exception(_tokens, _current, $"Member '{memberName}' is read-only.", FeiSharpErrorCodes.UndefinedSymbol);
+                property.SetValue(target, ConvertValueForType(value, property.PropertyType));
+                return;
+            }
+            FieldInfo? field = type.GetField(memberName, flags);
+            if (field != null)
+            {
+                field.SetValue(target, ConvertValueForType(value, field.FieldType));
+                return;
+            }
+            throw new Exception(_tokens, _current, $"Undefined member: {memberName}", FeiSharpErrorCodes.UndefinedSymbol);
+        }
+
+        private Func<IReadOnlyList<object?>, object?> ParseEventHandlerCallback(out object handlerKey)
+        {
+            int savedPosition = _current;
+            if (Check(TokenTypes.Identifier))
+            {
+                string name = Peek().Value;
+                if (TryResolveFunctionName(name, out string resolvedName, out _))
+                {
+                    if (CheckPunctuation("("))
+                        throw new Exception(_tokens, _current, "An event handler must be a function name or lambda, not a call.", FeiSharpErrorCodes.TypeMismatch);
+                    Advance();
+                    handlerKey = resolvedName;
+                    return BindUiFunction(resolvedName);
+                }
+                if (_variables.TryGetValue(name, out object? instanceValue)
+                    && instanceValue is ClassInstance instance
+                    && CheckPunctuation("."))
+                {
+                    Advance();
+                    if (!MatchMemberName(out string methodName))
+                        throw new Exception(_tokens, _current, "Expected method name after '.'", FeiSharpErrorCodes.MissingDelimiter);
+                    if (!instance.Functions.ContainsKey(methodName))
+                        throw new Exception(_tokens, _current, $"Undefined method: {methodName}", FeiSharpErrorCodes.UndefinedSymbol);
+                    handlerKey = (instance, methodName);
+                    return args => InvokeUiMethod(instance, methodName, args);
+                }
+            }
+            _current = savedPosition;
+            object handler = ParseAssignmentValue(out _);
+            switch (handler)
+            {
+                case FeiSharpLambda lambda:
+                    handlerKey = lambda;
+                    return args => InvokeCallable(lambda, ToHandlerArgs(args));
+                case Delegate dotnetDelegate:
+                    handlerKey = dotnetDelegate;
+                    return args => InvokeCallable(dotnetDelegate, ToHandlerArgs(args));
+                case FeiSharpEvent feiSharpEvent:
+                    handlerKey = feiSharpEvent;
+                    return args => InvokeCallable(feiSharpEvent, ToHandlerArgs(args));
+                default:
+                    throw new Exception(_tokens, _current, "Event handlers must be functions, lambdas, or delegates.", FeiSharpErrorCodes.TypeMismatch);
+            }
+        }
+
+        private static List<object> ToHandlerArgs(IReadOnlyList<object?> args)
+            => args.Select(value => value ?? new object()).ToList();
+
+        private void SubscribeRuntimeEvent(object target, string memberName, Func<IReadOnlyList<object?>, object?> callback, object handlerKey, bool add)
+        {
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase;
+            EventInfo? eventInfo = target.GetType().GetEvent(memberName, flags);
+            if (eventInfo?.EventHandlerType == null)
+                throw new Exception(_tokens, _current, $"UI event '{memberName}' was not found.", FeiSharpErrorCodes.UndefinedSymbol);
+            var key = (Target: target, EventName: eventInfo.Name, HandlerKey: handlerKey);
+            if (!_clrEventHandlers.TryGetValue(key, out Delegate? handlerDelegate))
+            {
+                handlerDelegate = StandardLibrary.CreateUiEventHandler(eventInfo.EventHandlerType, callback);
+                _clrEventHandlers[key] = handlerDelegate;
+            }
+            if (add) eventInfo.AddEventHandler(target, handlerDelegate);
+            else eventInfo.RemoveEventHandler(target, handlerDelegate);
+        }
+
         private bool TryParseAssignmentTarget(out AssignmentTarget? target)
         {
             target = null;
@@ -3956,7 +4074,7 @@ namespace FeiSharpStudio
                         object indexKey = EvaluateExpression(ParseExpression());
                         if (!MatchPunctuation("]"))
                         {
-                            throw new Exception(_tokens, _current, "Expected ']'", "FS2003");
+                            throw new Exception(_tokens, _current, "Expected ']'", FeiSharpErrorCodes.MissingDelimiter);
                         }
                         target = new AssignmentTarget
                         {
@@ -3994,7 +4112,7 @@ namespace FeiSharpStudio
             {
                 if (!MatchMemberName(out string memberName))
                 {
-                    throw new Exception(_tokens, _current, "Expected member name after '.'", "FS2003");
+                    throw new Exception(_tokens, _current, "Expected member name after '.'", FeiSharpErrorCodes.MissingDelimiter);
                 }
                 if (_variables.TryGetValue(name, out object? value) && value is ClassInstance instance)
                 {
@@ -4010,7 +4128,7 @@ namespace FeiSharpStudio
                         object indexKey = EvaluateExpression(ParseExpression());
                         if (!MatchPunctuation("]"))
                         {
-                            throw new Exception(_tokens, _current, "Expected ']'", "FS2003");
+                            throw new Exception(_tokens, _current, "Expected ']'", FeiSharpErrorCodes.MissingDelimiter);
                         }
                         target = new AssignmentTarget
                         {
@@ -4053,6 +4171,19 @@ namespace FeiSharpStudio
                     };
                     return true;
                 }
+                if (_variables.TryGetValue(name, out object? runtimeValue)
+                    && runtimeValue != null
+                    && HasRuntimeMember(runtimeValue, memberName))
+                {
+                    target = new AssignmentTarget
+                    {
+                        Kind = "runtime",
+                        Name = name,
+                        MemberName = memberName,
+                        TargetObject = runtimeValue
+                    };
+                    return true;
+                }
                 _current = savedPosition;
                 return false;
             }
@@ -4061,7 +4192,7 @@ namespace FeiSharpStudio
                 object indexKey = EvaluateExpression(ParseExpression());
                 if (!MatchPunctuation("]"))
                 {
-                    throw new Exception(_tokens, _current, "Expected ']'", "FS2003");
+                    throw new Exception(_tokens, _current, "Expected ']'", FeiSharpErrorCodes.MissingDelimiter);
                 }
                 target = new AssignmentTarget
                 {
@@ -4163,6 +4294,13 @@ namespace FeiSharpStudio
                     UpdateClassInfoVariable(target.Name, target.MemberName, value);
                     _variables[target.MemberName] = value;
                     break;
+                case "runtime":
+                    if (target.TargetObject == null || target.MemberName == null)
+                    {
+                        throw new Exception(_tokens, _current, "Invalid member assignment target", "FS3001");
+                    }
+                    SetRuntimeMember(target.TargetObject, target.MemberName, value);
+                    break;
                 case "index":
                     if (target.TargetObject == null)
                     {
@@ -4205,7 +4343,7 @@ namespace FeiSharpStudio
         }
         private void ParseSetStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             string name;
             if (TryParseContextMemberReference(out name))
             {
@@ -4225,9 +4363,9 @@ namespace FeiSharpStudio
                 throw new Exception(_tokens, _current,
                     $"Cannot modify readonly variable '{name}'", FeiSharpErrorCodes.ReadonlyViolation);
             }
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             object name1 = EvaluateExpression(ParseExpression());
-            if (!MatchPunctuation(")")) throw new Exception(_tokens, _current, "Expected ')'", "FS2003");
+            if (!MatchPunctuation(")")) throw new Exception(_tokens, _current, "Expected ')'", FeiSharpErrorCodes.MissingDelimiter);
             if (_variables.TryGetValue(name, out object _))
             {
                 _variables[name] = name1;
@@ -4267,9 +4405,9 @@ namespace FeiSharpStudio
         }
         private void ParseInitStatement()
         {
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             Expr expr = GetVar();
-            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", "FS2003");
+            if (!MatchPunctuation(",")) throw new Exception(_tokens, _current, "Expected ','", FeiSharpErrorCodes.MissingDelimiter);
             Expr expr2 = GetType();
             Advance();
             Advance();
@@ -4348,7 +4486,7 @@ namespace FeiSharpStudio
             }
             if (!MatchIdentifierOrSoftKeyword(out string varName, TokenKeywords._base))
             {
-                throw new Exception(_tokens, _current, "Expected variable name", "FS2003");
+                throw new Exception(_tokens, _current, "Expected variable name", FeiSharpErrorCodes.InvalidDeclaration);
             }
             if (_isParsingClassBody || isReadOnly)
             {
@@ -4721,7 +4859,7 @@ namespace FeiSharpStudio
                 Expr expr = ParseExpression(0);
                 if (!MatchPunctuation(")"))
                 {
-                    throw new Exception(_tokens, _current, "Expected ')' after expression", "FS2003");
+                    throw new Exception(_tokens, _current, "Expected ')' after expression", FeiSharpErrorCodes.MissingDelimiter);
                 }
                 return CheckPunctuation(".") ? ParseRuntimeAccess(EvaluateExpression(expr)) : expr;
             }
@@ -4796,7 +4934,7 @@ namespace FeiSharpStudio
                     {
                         if (!MatchMemberName(out string memberName))
                         {
-                            throw new Exception(_tokens, _current, "Expected member name after '.'", "FS2003");
+                            throw new Exception(_tokens, _current, "Expected member name after '.'", FeiSharpErrorCodes.MissingDelimiter);
                         }
                         if (MatchPunctuation("("))
                         {
@@ -4834,7 +4972,7 @@ namespace FeiSharpStudio
                     {
                         if (!MatchMemberName(out string memberName))
                         {
-                            throw new Exception(_tokens, _current, "Expected member name after '.'", "FS2003");
+                            throw new Exception(_tokens, _current, "Expected member name after '.'", FeiSharpErrorCodes.MissingDelimiter);
                         }
 
                         ClassInfo classInfo = _classInfos[varName];
@@ -4918,7 +5056,7 @@ namespace FeiSharpStudio
                 Expr expr = ParseExpression();
                 if (!MatchPunctuation(")"))
                 {
-                    throw new Exception(_tokens, _current, "Expected ')' after expression", "FS2003");
+                    throw new Exception(_tokens, _current, "Expected ')' after expression", FeiSharpErrorCodes.MissingDelimiter);
                 }
                 return expr;
             }
@@ -4930,7 +5068,7 @@ namespace FeiSharpStudio
             {
                 return ParseRuntimeAccess(false);
             }
-            throw new Exception(_tokens, _current, "Unvalid token: " + Peek().Value, "FS2003");
+            throw new Exception(_tokens, _current, "Unexpected token: " + Peek().Value, FeiSharpErrorCodes.UnexpectedToken);
         }
 
         private bool TryParseLambdaExpression(out Expr? expression)
@@ -5071,7 +5209,7 @@ namespace FeiSharpStudio
             try
             {
                 object? value = MatchPunctuation("(")
-                    ? StandardLibrary.InvokeStatic(className, memberName, ParseArgumentValuesUntil(")"))
+                    ? StandardLibrary.InvokeStatic(className, memberName, ParseArgumentValuesUntil(")"), this)
                     : StandardLibrary.GetStaticMember(className, memberName);
                 return ParseRuntimeAccess(value);
             }
@@ -5133,7 +5271,7 @@ namespace FeiSharpStudio
                 }
                 if (!MatchPunctuation(")"))
                 {
-                    throw new Exception(_tokens, _current, "Expected ')'", "FS2003");
+                    throw new Exception(_tokens, _current, "Expected ')'", FeiSharpErrorCodes.MissingDelimiter);
                 }
                 return new ValueExpr(InvokeContextMethod(context, memberName, args, useBase));
             }
@@ -5470,7 +5608,7 @@ namespace FeiSharpStudio
             while (index < _tokens.Count && _tokens[index].Value != "(")
                 index++;
             if (index >= _tokens.Count)
-                throw new Exception(_tokens, start, "Expected '(' after control statement", "FS2003");
+                throw new Exception(_tokens, start, "Expected '(' after control statement", FeiSharpErrorCodes.MissingDelimiter);
 
             int depth = 0;
             for (; index < _tokens.Count; index++)
@@ -5484,7 +5622,7 @@ namespace FeiSharpStudio
                         return index + 1;
                 }
             }
-            throw new Exception(_tokens, start, "Expected ')' after control statement header", "FS2003");
+            throw new Exception(_tokens, start, "Expected ')' after control statement header", FeiSharpErrorCodes.MissingDelimiter);
         }
         private int FindControlBodyEnd(int start)
         {
@@ -5503,7 +5641,7 @@ namespace FeiSharpStudio
                             return index + 1;
                     }
                 }
-                throw new Exception(_tokens, start, "Unterminated control statement body", "FS2003");
+                throw new Exception(_tokens, start, "Unterminated control statement body", FeiSharpErrorCodes.UnterminatedBlock);
             }
             return FindSingleStatementEnd(start);
         }
@@ -5554,7 +5692,7 @@ namespace FeiSharpStudio
                 }
                 tokens.Add(token);
             }
-            throw new Exception(_tokens, _current, $"Unterminated {blockName} block", "FS2003");
+            throw new Exception(_tokens, _current, $"Unterminated {blockName} block", FeiSharpErrorCodes.UnterminatedBlock);
         }
         private List<Token> ReadLegacyBlock(string legacyOpenToken, string legacyCloseToken, string blockName)
         {
@@ -5588,7 +5726,7 @@ namespace FeiSharpStudio
                 }
                 tokens.Add(token);
             }
-            throw new Exception(_tokens, _current, $"Unterminated {blockName} block", "FS2003");
+            throw new Exception(_tokens, _current, $"Unterminated {blockName} block", FeiSharpErrorCodes.UnterminatedBlock);
         }
         private ClassInfo BuildClassInfo(string className, string? baseClassName, List<Token> classBodyTokens)
         {
@@ -5612,6 +5750,7 @@ namespace FeiSharpStudio
             }
             var outerFunctionNames = new HashSet<string>(_functions.Keys, StringComparer.OrdinalIgnoreCase);
             Parser parser = new(RemoveConstructorTokens(className, classBodyTokens));
+            parser._memoryManager = _memoryManager;
             parser.player = this.player;
             parser.OutputEvent = this.OutputEvent;
             parser.ShouldCancel = this.ShouldCancel;
@@ -5693,7 +5832,7 @@ namespace FeiSharpStudio
                     }
                     bodyTokens.Add(currentToken);
                 }
-                throw new Exception(_tokens, _current, $"Unterminated constructor block in class '{className}'", "FS2003");
+                throw new Exception(_tokens, _current, $"Unterminated constructor block in class '{className}'", FeiSharpErrorCodes.UnterminatedBlock);
             }
             return null;
         }
@@ -5781,7 +5920,7 @@ namespace FeiSharpStudio
                 Advance();
                 if (!MatchPunctuation("("))
                 {
-                    throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+                    throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
                 }
             }
             while (Peek().Value != ")" && Peek().Value != ";")
@@ -5795,7 +5934,7 @@ namespace FeiSharpStudio
             }
             if (!MatchPunctuation(")"))
             {
-                throw new Exception(_tokens, _current, "Expected ')'", "FS2003");
+                throw new Exception(_tokens, _current, "Expected ')'", FeiSharpErrorCodes.MissingDelimiter);
             }
             RunFunction(funcName, functionInfo, classContext, actualParameters, targetVariables);
         }
@@ -6183,7 +6322,7 @@ namespace FeiSharpStudio
             string className = Advance().Value;
             if (!MatchKeyword("in")) throw new Exception(_tokens, _current, "Expected 'in' keyword", "FS2003");
             string space = Peek().Value;
-            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", "FS2003");
+            if (!MatchPunctuation("(")) throw new Exception(_tokens, _current, "Expected '('", FeiSharpErrorCodes.MissingDelimiter);
             List<object> args = new();
             while (Peek().Value != ")")
             {
@@ -6269,7 +6408,7 @@ namespace FeiSharpStudio
                     size = Convert.ToInt32(EvaluateExpression(ParseExpression()));
                     if (!MatchPunctuation("]"))
                     {
-                        throw new Exception(_tokens, _current, "Expected ']'", "FS2003");
+                        throw new Exception(_tokens, _current, "Expected ']'", FeiSharpErrorCodes.MissingDelimiter);
                     }
                 }
                 List<object> items = [];
@@ -6314,7 +6453,7 @@ namespace FeiSharpStudio
                 }
                 if (!MatchPunctuation(","))
                 {
-                    throw new Exception(_tokens, _current, "Expected ',' or '>'", "FS2003");
+                    throw new Exception(_tokens, _current, "Expected ',' or '>'", FeiSharpErrorCodes.MissingDelimiter);
                 }
             }
             return result;
@@ -6336,7 +6475,7 @@ namespace FeiSharpStudio
             }
             if (!MatchPunctuation(")"))
             {
-                throw new Exception(_tokens, _current, "Expected ')'", "FS2003");
+                throw new Exception(_tokens, _current, "Expected ')'", FeiSharpErrorCodes.MissingDelimiter);
             }
             return args;
         }
@@ -6372,23 +6511,23 @@ namespace FeiSharpStudio
                 }
                 if (!MatchPunctuation("{"))
                 {
-                    throw new Exception(_tokens, _current, "Expected '{' for dictionary entry", "FS2003");
+                    throw new Exception(_tokens, _current, "Expected '{' for dictionary entry", FeiSharpErrorCodes.MissingDelimiter);
                 }
                 object key = EvaluateExpression(ParseExpression());
                 if (!MatchPunctuation(","))
                 {
-                    throw new Exception(_tokens, _current, "Expected ',' between dictionary key and value", "FS2003");
+                    throw new Exception(_tokens, _current, "Expected ',' between dictionary key and value", FeiSharpErrorCodes.MissingDelimiter);
                 }
                 object value = EvaluateExpression(ParseExpression());
                 if (!MatchPunctuation("}"))
                 {
-                    throw new Exception(_tokens, _current, "Expected '}' after dictionary entry", "FS2003");
+                    throw new Exception(_tokens, _current, "Expected '}' after dictionary entry", FeiSharpErrorCodes.MissingDelimiter);
                 }
                 dictionary.Add(ConvertValueForType(key, keyType), ConvertValueForType(value, valueType));
             }
             if (!MatchPunctuation("}"))
             {
-                throw new Exception(_tokens, _current, "Expected '}'", "FS2003");
+                throw new Exception(_tokens, _current, "Expected '}'", FeiSharpErrorCodes.MissingDelimiter);
             }
         }
         private Expr ParseRuntimeAccess(object? value)
@@ -6401,7 +6540,7 @@ namespace FeiSharpStudio
                     object key = EvaluateExpression(ParseExpression());
                     if (!MatchPunctuation("]"))
                     {
-                        throw new Exception(_tokens, _current, "Expected ']'", "FS2003");
+                        throw new Exception(_tokens, _current, "Expected ']'", FeiSharpErrorCodes.MissingDelimiter);
                     }
                     currentValue = GetIndexedValue(currentValue, key);
                     continue;
@@ -6410,7 +6549,7 @@ namespace FeiSharpStudio
                 {
                     if (!MatchMemberName(out string memberName))
                     {
-                        throw new Exception(_tokens, _current, "Expected member name after '.'", "FS2003");
+                        throw new Exception(_tokens, _current, "Expected member name after '.'", FeiSharpErrorCodes.MissingDelimiter);
                     }
                     if (currentValue is ClassInstance classInstance)
                     {

@@ -1,0 +1,24 @@
+﻿FeiSharp Privacy Policy
+Last updated: 2026-11-22
+This policy explains what data FeiSharp handles, where it is stored, and what choices you have. It describes how the software actually works.
+1. Scope
+This policy applies to the FeiSharp language runtime, the FeiSharpStudio editor, the FeiSharpTerminal, and any FeiSharp scripts executed by these components. It covers account access, local file access, network access, and data storage.
+2. Account data
+FeiSharp account data is stored in a GitHub Gist controlled by the FeiSharp maintainer. The account file contains usernames and password hashes. Passwords are never stored in plain text. Each password is hashed with PBKDF2 using SHA-256, a per-user random salt, and 100,000 iterations before being written to the Gist.
+When you sign in, a login credential is saved on your computer through Windows Credential Manager. This credential is encrypted by Windows and bound to your Windows user account. Signing out removes the credential from the current computer only. It does not delete your account data from the Gist.
+To delete your account data, contact the maintainer at the address listed at the end of this policy and specify the username to remove.
+3. Local file access
+FeiSharp includes file operation features. Scripts can read, write, create, and extract files on your computer, and FeiSharp enforces an explicit consent prompt before any file is accessed. If you do not agree, the file is not accessed.
+You are responsible for how you use these features. Do not use FeiSharp to read, modify, or delete files you do not own or do not have permission to access. Do not use it to access system files, credentials, or other users' data. The maintainer is not responsible for damage caused by misuse of file operation features.
+4. Network access
+FeiSharp scripts can make network requests. These requests are initiated by the script author, not by the FeiSharp runtime itself. The FeiSharp runtime does not send telemetry, usage analytics, crash reports, or device identifiers.
+5. System information
+FeiSharp scripts can read basic system information such as the operating system version, application paths, and memory statistics. These values are provided only to the running script and are not transmitted anywhere by the runtime.
+6. Data the runtime does not collect
+The FeiSharp runtime does not collect usage analytics, telemetry, device identifiers, location data, contact lists, or browsing history. It does not read files beyond those a script explicitly requests after your consent.
+7. Third parties
+Account data is stored on GitHub. Your use of GitHub is governed by GitHub's Terms of Service and Privacy Statement. FeiSharp does not share your data with any other third party.
+8. Changes to this policy
+If the storage design or data access behavior of FeiSharp changes, this policy will be updated and the "Last updated" date revised. Continued use after a change constitutes acceptance of the revised policy.
+9. Contact
+Questions about this policy, or requests to delete account data, can be sent to the FeiSharp maintainer at the contact address published with the FeiSharp distribution.

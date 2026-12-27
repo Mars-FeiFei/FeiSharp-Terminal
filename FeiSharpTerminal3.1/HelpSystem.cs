@@ -220,6 +220,49 @@ namespace FeiSharp8._5RuntimeSdk
                 },
                 SeeAlso = new[] { "cls", "help" }
             },
+            ["chat"] = new CommandHelp
+            {
+                Name = "chat",
+                Summary = "WeChat-style chat for signed-in users",
+                Description = "Opens a chat with browser and terminal modes. Chats are stored in the chats section of community.json in the community Gist.",
+                Usage = "chat",
+                Examples = new[]
+                {
+                    "chat  - Choose browser or terminal chat",
+                    "chat browser  - Open browser chat directly"
+                },
+                SeeAlso = new[] { "community", "help" }
+            },
+            ["farpkg"] = new CommandHelp
+            {
+                Name = "farpkg",
+                Summary = "Package a FeiSharp project into a compressed .far archive",
+                Description = "Creates a .far (FeiSharp Archive) JSON file containing the project's source code and .feiproj files, gzip-compressed and base64-encoded. Build output folders such as out/, bin/ and obj/ are skipped automatically. Archives can be inspected, downloaded, and shared to the community or chat.",
+                Usage = "farpkg [directory]",
+                Examples = new[]
+                {
+                    "farpkg           - Open the interactive archive menu",
+                    "farpkg C:\\MyProject  - Package a specific directory",
+                    "farpkg           - Then choose 'Send to community' or 'Send to chat'"
+                },
+                Options = new[]
+                {
+                    "directory - Optional: directory to package (defaults to the current directory)"
+                },
+                SeeAlso = new[] { "community", "chat", "build", "help" }
+            },
+            ["community"] = new CommandHelp
+            {
+                Name = "community",
+                Summary = "Browse and post in the FeiSharp community",
+                Description = "Opens an interactive community where signed-in users can browse posts, write new posts, read a post and reply. Posts are stored in the community.json file of the configured community Gist.",
+                Usage = "community",
+                Examples = new[]
+                {
+                    "community  - Open the FeiSharp community menu"
+                },
+                SeeAlso = new[] { "help", "signout" }
+            },
             ["feedback"] = new CommandHelp
             {
                 Name = "feedback",

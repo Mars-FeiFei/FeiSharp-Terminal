@@ -1,0 +1,527 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>FeiSharp Chat</title>
+<style>
+  :root {
+    --bg: #070a14; --panel: #0d1324; --panel-2: #111a30; --line: rgba(140,165,220,.14);
+    --text: #eaf0ff; --muted: #8d9bc0; --accent: #6f8dff; --accent-2: #a768ff;
+    --mine: linear-gradient(135deg, #637dff, #8f6bff); --other: #18213a;
+    --ok: #4ee6b6; --danger: #ff6b6b; --shadow: 0 20px 60px rgba(0,0,0,.5);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100vh; overflow: hidden; color: var(--text);
+    font-family: "Segoe UI", "Microsoft YaHei", Inter, system-ui, sans-serif;
+    background: radial-gradient(900px 500px at 0% 0%, rgba(111,141,255,.18), transparent 55%),
+                radial-gradient(800px 500px at 100% 100%, rgba(167,104,255,.16), transparent 55%),
+                var(--bg);
+  }
+  .app { display: grid; grid-template-columns: 340px 1fr; height: 100vh; max-width: 1280px; margin: 0 auto; }
+  .sidebar { border-right: 1px solid var(--line); background: rgba(10,16,30,.82); backdrop-filter: blur(18px);
+    display: flex; flex-direction: column; min-height: 0; }
+  .brand { padding: 22px 20px 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .brand h1 { margin: 0; font-size: 21px; background: linear-gradient(90deg,#fff,#b9c8ff);
+    -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .brand .sub { margin-top: 4px; font-size: 11px; color: var(--muted); }
+  .icon-btn { width: 38px; height: 38px; border-radius: 12px; border: 1px solid rgba(111,141,255,.45);
+    background: rgba(111,141,255,.14); color: #fff; cursor: pointer; font-size: 20px; }
+  .icon-btn:hover { background: rgba(111,141,255,.26); }
+  .search-wrap { padding: 0 16px 14px; }
+  .search { width: 100%; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--line);
+    background: rgba(7,11,23,.8); color: var(--text); outline: none; font-size: 13px; }
+  .search:focus { border-color: rgba(111,141,255,.6); }
+  .chat-list { flex: 1; overflow: auto; padding: 0 10px 16px; }
+  .chat-item { display: flex; gap: 12px; align-items: center; padding: 13px 12px; border-radius: 14px;
+    cursor: pointer; border: 1px solid transparent; }
+  .chat-item:hover { background: rgba(255,255,255,.035); }
+  .chat-item.active { background: linear-gradient(135deg, rgba(111,141,255,.2), rgba(167,104,255,.14));
+    border-color: rgba(111,141,255,.4); }
+  .avatar { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; font-weight: 700;
+    background: linear-gradient(135deg, rgba(111,141,255,.55), rgba(167,104,255,.5)); flex: 0 0 auto; }
+  .chat-item .body { min-width: 0; flex: 1; }
+  .chat-item .name { font-size: 14px; font-weight: 600; display: flex; justify-content: space-between; gap: 8px; }
+  .chat-item .time { color: var(--muted); font-size: 10px; font-weight: 400; }
+  .chat-item .last { color: var(--muted); font-size: 12px; margin-top: 5px; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; }
+  .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: rgba(8,12,24,.55); }
+  .chat-header { padding: 18px 24px; border-bottom: 1px solid var(--line); display: flex; align-items: center;
+    justify-content: space-between; gap: 12px; background: rgba(11,17,32,.6); backdrop-filter: blur(14px); }
+  .chat-header h2 { margin: 0; font-size: 17px; }
+  .chat-header .status { color: var(--muted); font-size: 11px; }
+  .messages { flex: 1; overflow: auto; padding: 26px 28px; display: flex; flex-direction: column; gap: 14px; }
+  .row { display: flex; align-items: flex-end; gap: 10px; }
+  .row.mine { justify-content: flex-end; }
+  .bubble { max-width: min(620px, 72%); padding: 12px 16px; border-radius: 16px; line-height: 1.6;
+    font-size: 14px; white-space: pre-wrap; word-break: break-word; box-shadow: 0 8px 24px rgba(0,0,0,.22); }
+  .row.other .bubble { background: var(--other); border: 1px solid var(--line); border-bottom-left-radius: 5px; }
+  .row.mine .bubble { background: var(--mine); border-bottom-right-radius: 5px; }
+  .bubble a { color: #eaf0ff; text-decoration: underline; text-underline-offset: 3px; }
+  .bubble.revoked { opacity: .55; font-style: italic; }
+  .recall { border: 0; background: transparent; color: var(--muted); font-size: 10px; cursor: pointer; margin-top: 4px; }
+  .recall:hover { color: var(--danger); }
+  .row .who { color: var(--muted); font-size: 10px; margin-bottom: 4px; }
+  .row.mine .who { text-align: right; }
+  .group-badge { font-size: 9px; padding: 2px 6px; border-radius: 6px; margin-left: 6px;
+    border: 1px solid rgba(78,230,182,.45); color: var(--ok); }
+  .far-card { margin-top: 8px; display: flex; align-items: center; gap: 10px; padding: 11px 13px; border-radius: 13px;
+    border: 1px solid rgba(78,230,182,.35); background: rgba(10,20,34,.85); min-width: min(360px, 80vw); }
+  .far-icon { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; font-size: 17px;
+    background: rgba(78,230,182,.16); flex: 0 0 auto; }
+  .far-info { min-width: 0; flex: 1; }
+  .far-info b { font-size: 12px; color: var(--text); word-break: break-all; }
+  .far-info div { font-size: 10px; color: var(--muted); margin-top: 3px; }
+  .far-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .far-btn { padding: 6px 10px; border-radius: 9px; cursor: pointer; font-size: 11px;
+    border: 1px solid rgba(111,141,255,.45); background: rgba(111,141,255,.13); color: #dce6ff; }
+  .far-btn:hover { background: rgba(111,141,255,.28); }
+  .attach-btn { padding: 14px 14px; border-radius: 14px; cursor: pointer; font-size: 17px;
+    border: 1px solid var(--line); background: rgba(11,17,32,.7); color: var(--muted); }
+  .attach-btn:hover { color: #fff; border-color: rgba(111,141,255,.6); }
+  .attach-chip { position: absolute; bottom: 100%; left: 24px; margin-bottom: 8px; padding: 6px 12px; border-radius: 10px;
+    font-size: 11px; background: rgba(16,24,44,.96); border: 1px solid rgba(78,230,182,.45); color: var(--ok); }
+  .composer { position: relative; }
+  .mode-tabs { display: flex; gap: 8px; margin-top: 16px; }
+  .mode-tab { flex: 1; padding: 10px; border-radius: 11px; cursor: pointer; font-size: 13px; text-align: center;
+    border: 1px solid var(--line); background: rgba(7,11,23,.85); color: var(--muted); }
+  .mode-tab.active { color: #fff; border-color: rgba(111,141,255,.7); background: rgba(111,141,255,.2); }
+  .hint { margin-top: 10px; font-size: 11px; color: var(--muted); }
+  .composer { padding: 16px 24px 22px; border-top: 1px solid var(--line); background: rgba(11,17,32,.7);
+    display: flex; gap: 12px; align-items: flex-end; }
+  .composer textarea { flex: 1; min-height: 52px; max-height: 160px; resize: vertical; padding: 14px 16px;
+    border-radius: 14px; border: 1px solid var(--line); background: rgba(7,11,23,.85); color: var(--text);
+    outline: none; font-size: 14px; font-family: inherit; line-height: 1.5; }
+  .composer textarea:focus { border-color: rgba(111,141,255,.65); }
+  .send { padding: 14px 24px; border-radius: 14px; border: 0; cursor: pointer; color: #fff; font-weight: 600;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+  .send:hover { filter: brightness(1.12); }
+  .empty { margin: auto; text-align: center; color: var(--muted); }
+  .modal { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px;
+    background: rgba(4,7,15,.72); backdrop-filter: blur(8px); }
+  .modal[hidden] { display: none; }
+  .modal-card { width: min(440px,100%); border-radius: 20px; border: 1px solid var(--line);
+    background: linear-gradient(180deg,#151d35,#0c1223); box-shadow: var(--shadow); padding: 22px; }
+  .modal-head { display: flex; justify-content: space-between; align-items: center; }
+  .modal-head h2 { margin: 0; font-size: 19px; }
+  .close { border: 0; background: transparent; color: var(--muted); font-size: 24px; cursor: pointer; }
+  .field { width: 100%; margin-top: 18px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line);
+    background: rgba(7,11,23,.85); color: var(--text); outline: none; }
+  .modal-actions { margin-top: 18px; display: flex; justify-content: flex-end; gap: 10px; }
+  .ghost, .send-small { padding: 10px 16px; border-radius: 11px; cursor: pointer; font-size: 13px; }
+  .ghost { border: 1px solid var(--line); background: transparent; color: var(--muted); }
+  .send-small { border: 0; background: linear-gradient(135deg,var(--accent),var(--accent-2)); color: #fff; }
+  .toast { position: fixed; right: 24px; bottom: 24px; z-index: 30; padding: 11px 16px; border-radius: 12px;
+    background: rgba(16,24,44,.96); border: 1px solid rgba(78,230,182,.5); color: var(--text); font-size: 13px;
+    box-shadow: var(--shadow); opacity: 0; transform: translateY(8px); transition: .2s; pointer-events: none; }
+  .toast.show { opacity: 1; transform: none; }
+  .toast.error { border-color: rgba(255,107,107,.6); }
+  @media (max-width: 860px) { .app { grid-template-columns: 120px 1fr; } .brand h1, .brand .sub,
+    .chat-item .last, .chat-item .time { display: none; } .sidebar { align-items: center; }
+    .search-wrap { width: 100%; } .chat-list { width: 100%; } .chat-item { justify-content: center; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div><h1>FeiSharp Chat</h1><div class="sub" id="subtitle">Chat</div></div>
+      <button class="icon-btn" id="newChatBtn" title="New chat">+</button>
+    </div>
+    <div class="search-wrap"><input class="search" id="chatSearch" placeholder="搜索会话..." /></div>
+    <div class="chat-list" id="chatList"></div>
+  </aside>
+  <section class="main">
+    <div class="chat-header">
+      <div><h2 id="chatTitle">选择一个会话</h2><div class="status" id="chatStatus">Messages are stored in community.json</div></div>
+      <button class="icon-btn" id="membersBtn" title="Group members" hidden style="font-size:13px;width:auto;padding:0 14px">成员</button>
+    </div>
+    <div class="messages" id="messages"><div class="empty">选择一个会话开始聊天</div></div>
+    <div class="composer">
+      <div class="attach-chip" id="attachChip" hidden></div>
+      <button class="attach-btn" id="attachBtn" title="Attach a .far archive">▤</button>
+      <input type="file" id="farFileInput" accept=".far,application/json" hidden />
+      <textarea id="messageInput" placeholder="输入消息，Enter 发送，Shift+Enter 换行"></textarea>
+      <button class="send" id="sendBtn">发送</button>
+    </div>
+  </section>
+</div>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-card">
+    <div class="modal-head"><h2>新建会话</h2><button class="close" id="closeModal">×</button></div>
+    <div class="mode-tabs">
+      <div class="mode-tab active" data-mode="direct">单聊</div>
+      <div class="mode-tab" data-mode="group">群聊</div>
+    </div>
+    <input class="field" id="groupName" placeholder="群名称" hidden />
+    <input class="field" id="otherUser" placeholder="对方用户名" />
+    <input class="field" id="groupMembers" placeholder="群成员用户名，用逗号分隔" hidden />
+    <div class="hint" id="groupHint" hidden>群聊至少需要一位其他成员，你会自动加入。</div>
+    <div class="modal-actions">
+      <button class="ghost" id="cancelModal">取消</button>
+      <button class="send-small" id="createChatBtn">创建</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="membersModal" hidden>
+  <div class="modal-card">
+    <div class="modal-head"><h2>群成员</h2><button class="close" id="closeMembers">×</button></div>
+    <div id="memberList" style="margin-top:16px;display:grid;gap:8px"></div>
+    <input class="field" id="addMemberInput" placeholder="要添加的用户名" />
+    <div class="modal-actions">
+      <button class="ghost" id="leaveGroupBtn" style="margin-right:auto;color:var(--danger)">退出群聊</button>
+      <button class="ghost" id="closeMembersBtn">关闭</button>
+      <button class="send-small" id="addMemberBtn">添加成员</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script src="far-viewer.js"></script>
+<script>
+const DATA = __CHAT_DATA__;
+const USER = DATA.currentUser || "unknown";
+const API = "https://api.github.com/gists/" + (DATA.gistId || "");
+const TOKEN = DATA.token || "";
+const FILE = "community.json";
+
+let DOC = { posts: DATA.posts || [], chats: DATA.chats || [] };
+let CHATS = [];
+let activeChatId = "";
+
+function esc(v) {
+  return String(v == null ? "" : v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
+    .replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+}
+function linkify(value) {
+  return esc(value).replace(/(https?:\/\/[^\s<]+)/g,
+    '<a href="$1" target="_blank" rel="noopener">$1</a>');
+}
+function fmt(raw, withDate) {
+  const d = new Date(raw);
+  if (isNaN(d.getTime())) return String(raw || "");
+  return d.toLocaleString("zh-CN", withDate
+    ? { year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit" }
+    : { hour:"2-digit", minute:"2-digit" });
+}
+function newId() {
+  return new Date().toISOString().replace(/\D/g,"").slice(0,17) + "-" + Math.random().toString(16).slice(2,6);
+}
+function toast(msg, isError) {
+  const el = document.getElementById("toast");
+  el.textContent = msg; el.className = "toast show" + (isError ? " error" : "");
+  setTimeout(() => { el.className = "toast"; }, 2400);
+}
+function authHeaders(json) {
+  const h = { Authorization: "Bearer " + TOKEN, Accept: "application/vnd.github+json" };
+  if (json) h["Content-Type"] = "application/json";
+  return h;
+}
+function chats() { return Array.isArray(DOC.chats) ? DOC.chats : (DOC.chats = []); }
+function messages(chat) { return Array.isArray(chat.messages) ? chat.messages : (chat.messages = []); }
+function participants(chat) { return Array.isArray(chat.participants) ? chat.participants : []; }
+function isGroup(chat) { return chat && chat.type === "group"; }
+function titleOf(chat) {
+  if (isGroup(chat)) return (chat.name || "群聊") + " (" + participants(chat).length + ")";
+  return participants(chat).filter(p => p !== USER).join(", ") || "会话";
+}
+function lastOf(chat) {
+  const list = messages(chat);
+  return list.length ? list[list.length - 1].content || "" : "(暂无消息)";
+}
+function timeOf(chat) {
+  const list = messages(chat);
+  return list.length ? list[list.length - 1].createdAt : chat.createdAt;
+}
+function activeChat() { return chats().find(c => c.id === activeChatId) || null; }
+
+function renderList() {
+  const keyword = (document.getElementById("chatSearch").value || "").trim().toLowerCase();
+  const list = chats()
+    .filter(c => participants(c).includes(USER))
+    .filter(c => !keyword || (titleOf(c) + " " + lastOf(c)).toLowerCase().includes(keyword))
+    .sort((a,b) => new Date(timeOf(b)) - new Date(timeOf(a)));
+  document.getElementById("chatList").innerHTML = list.length ? list.map(c =>
+    '<div class="chat-item ' + (c.id === activeChatId ? "active" : "") + '" data-id="' + esc(c.id) + '">' +
+      '<div class="avatar">' + esc((isGroup(c) ? (c.name || "群") : titleOf(c)).slice(0,1).toUpperCase()) + '</div>' +
+      '<div class="body"><div class="name"><span>' + esc(titleOf(c)) +
+      (isGroup(c) ? '<span class="group-badge">GROUP</span>' : '') + '</span>' +
+      '<span class="time">' + esc(fmt(timeOf(c), false)) + '</span></div>' +
+      '<div class="last">' + esc(lastOf(c)) + '</div></div></div>').join("")
+    : '<div class="empty" style="padding:24px 10px">暂无会话</div>';
+  document.getElementById("subtitle").textContent = "Signed in as " + USER + " · " + list.length + " chats";
+}
+
+function renderFarCard(attachment, key) {
+  if (!attachment || !attachment.far) return "";
+  FarViewer.register(key, attachment);
+  return '<div class="far-card">' +
+    '<div class="far-icon">▤</div>' +
+    '<div class="far-info"><b>' + esc(attachment.name || "project.far") + '</b>' +
+    '<div>' + (attachment.fileCount || 0) + ' 个文件 · ' + FarViewer.sizeText(attachment.size) + '</div></div>' +
+    '<div class="far-actions">' +
+      '<button class="far-btn" data-action="view-far" data-far-key="' + esc(key) + '">查看源码</button>' +
+      '<button class="far-btn" data-action="download-far" data-far-key="' + esc(key) + '">下载</button>' +
+    '</div></div>';
+}
+
+function renderMessages() {
+  const box = document.getElementById("messages");
+  const chat = activeChat();
+  const membersBtn = document.getElementById("membersBtn");
+  if (!chat) {
+    box.innerHTML = '<div class="empty">选择一个会话开始聊天</div>';
+    document.getElementById("chatTitle").textContent = "选择一个会话";
+    document.getElementById("chatStatus").textContent = "Messages are stored in community.json";
+    membersBtn.hidden = true;
+    return;
+  }
+  document.getElementById("chatTitle").textContent = titleOf(chat);
+  const group = isGroup(chat);
+  membersBtn.hidden = !group;
+  document.getElementById("chatStatus").textContent = group
+    ? "群聊 · " + participants(chat).length + " 位成员: " + participants(chat).join(", ")
+    : "Messages are stored in community.json";
+  const list = messages(chat);
+  box.innerHTML = list.length ? list.map(m => {
+    const mine = m.sender === USER;
+    const revoked = m.revoked === true;
+    const bubbleClass = "bubble" + (revoked ? " revoked" : "");
+    const content = revoked ? "消息已撤回" : linkify(m.content);
+    const who = mine ? (group ? "我 (" + esc(m.sender) + ")" : "我") : esc(m.sender);
+    const recall = mine && !revoked
+      ? '<button class="recall" data-action="recall" data-message-id="' + esc(m.id) + '">撤回</button>' : "";
+    const farCard = m.attachment ? renderFarCard(m.attachment, "msg-" + (m.id || Math.random())) : "";
+    return '<div class="row ' + (mine ? "mine" : "other") + '">' +
+      '<div><div class="who">' + who + ' · ' + esc(fmt(m.createdAt, false)) + '</div>' +
+      '<div class="' + bubbleClass + '">' + content + '</div>' + farCard + recall + '</div></div>';
+  }).join("") : '<div class="empty">还没有消息，发一条吧</div>';
+  box.scrollTop = box.scrollHeight;
+}
+
+function render() { renderList(); renderMessages(); }
+
+async function loadFromGist() {
+  const response = await fetch(API, { headers: authHeaders(false), cache: "no-store" });
+  if (!response.ok) throw new Error("Gist read failed: " + response.status);
+  const meta = await response.json();
+  const entry = meta.files && meta.files[FILE];
+  if (!entry) { DOC = { posts: [], chats: [] }; render(); return; }
+  const text = await fetch(entry.raw_url + "?_=" + Date.now(), { cache: "no-store" }).then(r => r.text());
+  DOC = text.trim() ? JSON.parse(text) : { posts: [], chats: [] };
+  if (!chats().some(c => c.id === activeChatId)) {
+    const first = chats().find(c => participants(c).includes(USER));
+    activeChatId = first ? first.id : "";
+  }
+  render();
+}
+
+async function saveToGist() {
+  const files = {};
+  files[FILE] = { content: JSON.stringify(DOC, null, 2) };
+  const response = await fetch(API, { method: "PATCH", headers: authHeaders(true), body: JSON.stringify({ files }) });
+  if (!response.ok) throw new Error("Gist write failed: " + response.status);
+}
+
+function sync(success) {
+  render();
+  toast("已更新，正在同步...");
+  saveToGist().then(() => toast(success)).catch(e => toast("同步失败，本地修改已保留: " + e.message, true));
+}
+
+document.getElementById("chatList").addEventListener("click", event => {
+  const item = event.target.closest(".chat-item");
+  if (!item) return;
+  activeChatId = item.dataset.id;
+  render();
+});
+
+document.getElementById("messages").addEventListener("click", event => {
+  const farBtn = event.target.closest(".far-btn");
+  if (farBtn) {
+    const key = farBtn.dataset.farKey;
+    if (farBtn.dataset.action === "view-far") FarViewer.openByKey(key);
+    else if (farBtn.dataset.action === "download-far") FarViewer.downloadByKey(key);
+    return;
+  }
+  const button = event.target.closest(".recall");
+  if (!button) return;
+  const chat = activeChat();
+  if (!chat) return;
+  const message = messages(chat).find(m => m.id === button.dataset.messageId);
+  if (!message || message.sender !== USER || message.revoked) return;
+  message.revoked = true;
+  message.revokedAt = new Date().toISOString();
+  message.content = "消息已撤回";
+  sync("消息已撤回");
+});
+
+let pendingAttachment = null;
+const farFileInput = document.getElementById("farFileInput");
+const attachChip = document.getElementById("attachChip");
+
+function clearAttachment() {
+  pendingAttachment = null;
+  farFileInput.value = "";
+  attachChip.hidden = true;
+  attachChip.textContent = "";
+}
+document.getElementById("attachBtn").addEventListener("click", () => {
+  if (pendingAttachment) { clearAttachment(); toast("已取消附件"); }
+  else farFileInput.click();
+});
+farFileInput.addEventListener("change", () => {
+  const file = farFileInput.files && farFileInput.files[0];
+  if (!file) { clearAttachment(); return; }
+  if (file.size > 900000) { toast("附件过大（上限约 900 KB）", true); clearAttachment(); return; }
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const text = String(reader.result || "");
+      const doc = JSON.parse(text);
+      if (doc.format !== "FeiSharpArchive") throw new Error("不是有效的 .far 归档");
+      pendingAttachment = {
+        name: file.name, size: text.length, fileCount: doc.fileCount || 0,
+        archiveName: doc.name || file.name, createdAt: new Date().toISOString(), far: text
+      };
+      attachChip.textContent = "已附加 " + file.name + "（点击 ▤ 可取消）";
+      attachChip.hidden = false;
+    } catch (e) { toast("无法读取 .far: " + e.message, true); clearAttachment(); }
+  };
+  reader.readAsText(file);
+});
+
+function sendMessage() {
+  const input = document.getElementById("messageInput");
+  const content = input.value.trim();
+  if (!content && !pendingAttachment) return;
+  const chat = activeChat();
+  if (!chat) { toast("请先选择会话", true); return; }
+  const message = { id: newId(), sender: USER, content: content || "(分享了一个 .far 归档)", createdAt: new Date().toISOString() };
+  if (pendingAttachment) message.attachment = pendingAttachment;
+  messages(chat).push(message);
+  input.value = "";
+  clearAttachment();
+  sync("消息已同步");
+}
+document.getElementById("sendBtn").addEventListener("click", sendMessage);
+document.getElementById("messageInput").addEventListener("keydown", event => {
+  if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); sendMessage(); }
+});
+
+const modal = document.getElementById("modal");
+let chatMode = "direct";
+const otherUserInput = document.getElementById("otherUser");
+const groupNameInput = document.getElementById("groupName");
+const groupMembersInput = document.getElementById("groupMembers");
+
+function setChatMode(mode) {
+  chatMode = mode;
+  document.querySelectorAll(".mode-tab").forEach(tab =>
+    tab.classList.toggle("active", tab.dataset.mode === mode));
+  const group = mode === "group";
+  groupNameInput.hidden = !group;
+  groupMembersInput.hidden = !group;
+  document.getElementById("groupHint").hidden = !group;
+  otherUserInput.hidden = group;
+  document.querySelector("#modal .modal-head h2").textContent = group ? "新建群聊" : "新建单聊";
+}
+document.querySelectorAll(".mode-tab").forEach(tab =>
+  tab.addEventListener("click", () => setChatMode(tab.dataset.mode)));
+
+function openNewChat() {
+  setChatMode("direct");
+  otherUserInput.value = "";
+  groupNameInput.value = "";
+  groupMembersInput.value = "";
+  modal.hidden = false;
+  otherUserInput.focus();
+}
+document.getElementById("newChatBtn").addEventListener("click", openNewChat);
+document.getElementById("closeModal").addEventListener("click", () => { modal.hidden = true; });
+document.getElementById("cancelModal").addEventListener("click", () => { modal.hidden = true; });
+
+document.getElementById("createChatBtn").addEventListener("click", () => {
+  if (chatMode === "group") {
+    const name = groupNameInput.value.trim();
+    if (!name) { toast("请输入群名称", true); return; }
+    const members = groupMembersInput.value.split(/[,;，；\s]+/).map(s => s.trim()).filter(Boolean)
+      .filter(m => m !== USER);
+    const unique = [...new Set(members)];
+    if (unique.length === 0) { toast("群聊至少需要一位其他成员", true); return; }
+    const chat = {
+      id: newId(), type: "group", name, owner: USER,
+      participants: [USER, ...unique], createdAt: new Date().toISOString(), messages: []
+    };
+    chats().push(chat);
+    activeChatId = chat.id;
+    modal.hidden = true;
+    sync("群聊已创建");
+    return;
+  }
+
+  const other = otherUserInput.value.trim();
+  if (!other || other === USER) { toast("请输入有效用户名", true); return; }
+  let chat = chats().find(c => !isGroup(c) && participants(c).length === 2
+    && participants(c).includes(USER) && participants(c).includes(other));
+  if (!chat) {
+    chat = { id: newId(), type: "direct", participants: [USER, other], createdAt: new Date().toISOString(), messages: [] };
+    chats().push(chat);
+  }
+  activeChatId = chat.id;
+  otherUserInput.value = "";
+  modal.hidden = true;
+  sync("会话已创建");
+});
+
+// ---- group member management ----
+const membersModal = document.getElementById("membersModal");
+function renderMembers() {
+  const chat = activeChat();
+  if (!chat || !isGroup(chat)) return;
+  document.getElementById("memberList").innerHTML = participants(chat).map(p => {
+    const badge = p === chat.owner ? '<span class="group-badge">OWNER</span>'
+      : p === USER ? '<span class="group-badge">YOU</span>' : '';
+    return '<div style="padding:10px 12px;border-radius:11px;background:rgba(7,11,23,.7);border:1px solid var(--line);font-size:13px">' +
+      esc(p) + ' ' + badge + '</div>';
+  }).join("");
+}
+document.getElementById("membersBtn").addEventListener("click", () => {
+  renderMembers();
+  document.getElementById("addMemberInput").value = "";
+  membersModal.hidden = false;
+});
+function closeMembers() { membersModal.hidden = true; }
+document.getElementById("closeMembers").addEventListener("click", closeMembers);
+document.getElementById("closeMembersBtn").addEventListener("click", closeMembers);
+document.getElementById("addMemberBtn").addEventListener("click", () => {
+  const chat = activeChat();
+  if (!chat || !isGroup(chat)) return;
+  const name = document.getElementById("addMemberInput").value.trim();
+  if (!name) { toast("请输入用户名", true); return; }
+  if (participants(chat).includes(name)) { toast("该成员已在群中", true); return; }
+  participants(chat).push(name);
+  document.getElementById("addMemberInput").value = "";
+  renderMembers();
+  sync("已添加成员");
+});
+document.getElementById("leaveGroupBtn").addEventListener("click", () => {
+  const chat = activeChat();
+  if (!chat || !isGroup(chat)) return;
+  const at = participants(chat).indexOf(USER);
+  if (at >= 0) participants(chat).splice(at, 1);
+  activeChatId = "";
+  membersModal.hidden = true;
+  sync("已退出群聊");
+});
+
+document.getElementById("chatSearch").addEventListener("input", renderList);
+render();
+loadFromGist().catch(e => toast("加载 Gist 失败: " + e.message, true));
+setInterval(() => loadFromGist().catch(() => {}), 6000);
+</script>
+</body>
+</html>

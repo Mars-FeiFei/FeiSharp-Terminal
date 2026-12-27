@@ -51,6 +51,8 @@ namespace FeiSharpStudio
         public static readonly string _abstract = "abstract";
         public static readonly string invoke = "invoke";
         public static readonly string func = "function";
+        public static readonly string _async = "async";
+        public static readonly string _await = "await";
         public static readonly string read = "read";
         public static readonly string import = "import";
         public static readonly string _namespace = "namespace";
